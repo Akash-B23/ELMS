@@ -1,0 +1,106 @@
+# ELMS REST API Documentation (`/api/v1`)
+
+All endpoints are served under `/api/v1`, validated with Zod, documented with OpenAPI/Swagger (`/api/v1/docs`), and protected by JWT authentication + backend RBAC + `organization_id` tenant isolation.
+
+## 1. Standard Conventions
+
+### Response Envelopes
+- **Success**:
+  ```json
+  {
+    "success": true,
+    "data": {},
+    "meta": { "page": 1, "limit": 20, "total": 145, "totalPages": 8 }
+  }
+  ```
+- **Error**:
+  ```json
+  {
+    "success": false,
+    "error": {
+      "code": "INSUFFICIENT_BALANCE",
+      "message": "Available annual leave balance (2.0 days) is less than requested (4.0 days).",
+      "details": {},
+      "requestId": "req_01J..."
+    }
+  }
+  ```
+
+### Standard Headers
+- `Authorization: Bearer <accessToken>` (or HttpOnly cookie session)
+- `Idempotency-Key: <uuid>` (required on `POST /leaves`, `POST /approvals/:id/*`, `POST /balances/adjustments`)
+- `X-Organization-Id: <uuid>` (optional; only honored for authorized multi-org Super Admins)
+
+### Pagination & Filtering Query Params
+`?page=1&limit=20&sortBy=createdAt&sortOrder=desc&search=...`
+
+---
+
+## 2. Endpoint Groups by Module
+
+### Authentication (`/api/v1/auth`)
+- `POST /auth/register` — Optional self-registration (when enabled by org settings)
+- `POST /auth/verify-email` — Verify invitation or self-registration token
+- `POST /auth/activate` — Activate admin-invited account & set password
+- `POST /auth/login` — Login via official email or employee ID + password (returns access token + sets rotating refresh cookie; enforces MFA challenge if enabled)
+- `POST /auth/mfa/verify` — Complete TOTP MFA login
+- `POST /auth/refresh` — Rotate refresh token (detects reuse and revokes token family)
+- `POST /auth/logout` & `POST /auth/logout-all` — Revoke current or all sessions
+- `POST /auth/forgot-password` & `POST /auth/reset-password`
+- `GET /auth/me` — Current authenticated user, employee profile, roles & resolved permissions
+- `GET /auth/sso/:provider/login` & `POST/GET /auth/sso/:provider/callback` — SAML 2.0 / OIDC hooks
+
+### Organizations, Structure & RBAC (`/api/v1/organizations`, `/api/v1/admin/structure`, `/api/v1/roles`)
+- `GET/PATCH /organizations/current`, `GET/POST /organizations` (Super Admin when multi-org enabled), `GET/PATCH /organizations/settings`
+- `GET/POST/PATCH /admin/structure/departments`, `/admin/structure/designations`, `/admin/structure/locations`, `/admin/structure/employment-types`
+- `GET/POST /roles`, `GET /roles/permissions`, `PUT /roles/:id/permissions`, `PUT /roles/users/:id/roles`
+
+### Employees & Lifecycle (`/api/v1/employees`)
+- `GET /employees` — Paginated directory (filtered by dept, location, manager, status, employmentType)
+- `POST /employees` — Onboard employee + send invitation + initialize prorated balances
+- `GET /employees/:id`, `PATCH /employees/:id`
+- `POST /employees/:id/transfer` — Effective-dated department/location/manager/policy transfer
+- `POST /employees/:id/offboard` — Set last working date, cancel/review future leaves, reassign approvals, calculate settlement, schedule auth deactivation
+- `POST /employees/:id/rehire` — Create new employment record without overwriting prior history
+- `GET /employees/:id/history`, `GET /employees/:id/balances`
+
+### Leave Types, Policies & Calendars (`/api/v1/admin/*`)
+- `CRUD /admin/leave-types`, `PATCH /admin/leave-types/:id/status`
+- `CRUD /admin/leave-policies`, `POST /admin/leave-policies/:id/versions`, `POST /admin/leave-policies/:id/assign`
+- `CRUD /admin/working-calendars`, `CRUD /admin/holiday-calendars`, `POST /admin/holiday-calendars/:id/import`
+
+### Leave Applications & Calculation (`/api/v1/leaves`)
+- `POST /leaves/calculate-preview` — Transparent day-by-day, sandwich, holiday & projected balance breakdown (read-only)
+- `POST /leaves` — Create draft or submit leave application (idempotent, atomic reservation + workflow snapshot)
+- `GET /leaves` — Scope-filtered list (`SELF` / `TEAM` / `ORG`)
+- `GET /leaves/:id` — Full detail, day breakdown, attachments, comments, approval timeline
+- `PATCH /leaves/:id` — Update draft
+- `POST /leaves/:id/submit` — Submit draft
+- `POST /leaves/:id/withdraw` — Withdraw pending request
+- `POST /leaves/:id/cancel` — Cancel approved future/ongoing leave (or open cancellation request)
+- `POST /leaves/:id/modify` — Submit modification request on approved leave
+- `GET /leaves/:id/history`
+- `POST /leaves/:id/attachments` & `GET /leaves/:id/attachments/:attachmentId/download` (short-lived authorized stream/URL)
+
+### Approvals & Delegations (`/api/v1/approvals`)
+- `GET /approvals/pending` — Pending assignments for actor (including active delegations)
+- `POST /approvals/:assignmentId/approve`
+- `POST /approvals/:assignmentId/reject` (reason required)
+- `POST /approvals/:assignmentId/request-info`
+- `POST /approvals/:assignmentId/reassign` (HR/Admin controlled reassignment)
+- `CRUD /approvals/delegations`
+
+### Balances & Adjustments (`/api/v1/balances`)
+- `GET /balances/me`, `GET /balances/employee/:employeeId`, `GET /balances/ledger`
+- `POST /balances/adjustments` — HR/Super Admin adjustment or reversal with mandatory reason
+- `POST /balances/jobs/accrual` — Trigger/verify idempotent accrual run (Admin)
+- `POST /balances/jobs/year-end` — Trigger carry-forward / expiry preview & execution (Admin)
+
+### Calendars, Notifications, Reports, Imports & Audit
+- `GET /calendars/personal`, `GET /calendars/team`, `GET /calendars/holidays`
+- `GET /notifications`, `GET /notifications/unread-count`, `PATCH /notifications/:id/read`, `POST /notifications/read-all`, `GET/PUT /notifications/preferences`
+- `GET /reports/utilization`, `/reports/department-summary`, `/reports/absence-trends`, `/reports/pending-approvals`, `/reports/encashment`, `POST /reports/export` (CSV/PDF)
+- `POST /imports/preview`, `POST /imports/confirm`, `GET /imports/:jobId`, `GET /imports/:jobId/errors`
+- `GET /audit-logs` (read-only, permission-restricted)
+- `GET/PATCH /admin/settings`
+- `GET /health` & `GET /health/ready` (DB + Redis readiness)

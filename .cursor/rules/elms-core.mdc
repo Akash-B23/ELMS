@@ -1,0 +1,13 @@
+---
+description: ELMS project governance and architecture rules (pointer to AGENTS.md and .agents/rules/)
+alwaysApply: true
+---
+
+# ELMS Project Rules
+
+Follow all rules in `AGENTS.md` and `.agents/rules/*.md`:
+- Stack: React + TypeScript + Vite + Tailwind + shadcn/ui + TanStack Query + RHF + Zod + Recharts; Backend: Node.js + Express + TypeScript + PostgreSQL + Prisma + Redis + BullMQ.
+- Work strictly phase-by-phase per `docs/PHASE_PLAN.md` (Phases 1–8).
+- Keep the 4 core engines (`leave-calculation`, `balance-ledger`, `approval-workflow`, `notification-engine`) modular and backend-only.
+- Enforce multi-tenant `organizationId` isolation, backend RBAC, append-only ledger reversals, DB transactions with locking, idempotency, and audit logging.
+- Every delivered feature requires UI + API + DB + RBAC + automated tests.

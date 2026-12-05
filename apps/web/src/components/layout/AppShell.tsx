@@ -1,0 +1,195 @@
+import React, { useState } from 'react';
+import { Link, NavLink, Outlet, useLocation } from 'react-router-dom';
+import {
+  Building2,
+  ChevronLeft,
+  ChevronRight,
+  FileSearch,
+  LayoutDashboard,
+  LogOut,
+  Menu,
+  Settings,
+  ShieldCheck,
+  UserCircle,
+  Users,
+  X,
+} from 'lucide-react';
+import { clsx } from 'clsx';
+import { PERMISSIONS } from '@elms/shared';
+import { useAuth } from '../../features/auth/AuthContext';
+import { Badge } from '../ui/primitives';
+
+interface NavItem {
+  to: string;
+  label: string;
+  icon: React.ComponentType<{ className?: string }>;
+  permission?: string;
+}
+
+const NAV_ITEMS: NavItem[] = [
+  { to: '/', label: 'Overview', icon: LayoutDashboard },
+  { to: '/employees', label: 'Employees', icon: Users, permission: PERMISSIONS.EMPLOYEE_READ },
+  { to: '/admin/structure', label: 'Org Structure', icon: Building2, permission: PERMISSIONS.SETTINGS_MANAGE },
+  { to: '/admin/roles', label: 'Roles & RBAC', icon: ShieldCheck, permission: PERMISSIONS.ROLE_MANAGE },
+  { to: '/admin/settings', label: 'Settings', icon: Settings, permission: PERMISSIONS.SETTINGS_MANAGE },
+  { to: '/admin/audit', label: 'Audit Logs', icon: FileSearch, permission: PERMISSIONS.AUDIT_READ },
+  { to: '/profile', label: 'Profile & Security', icon: UserCircle },
+];
+
+export function AppShell() {
+  const { user, logout, hasPermission } = useAuth();
+  const [collapsed, setCollapsed] = useState(false);
+  const [mobileOpen, setMobileOpen] = useState(false);
+  const location = useLocation();
+
+  const visibleItems = NAV_ITEMS.filter((item) => !item.permission || hasPermission(item.permission));
+  const currentNav = visibleItems.find((item) =>
+    item.to === '/' ? location.pathname === '/' : location.pathname.startsWith(item.to),
+  );
+
+  const renderLinks = (onSelect?: () => void) => (
+    <nav className="flex-1 space-y-1 px-3 py-4">
+      {visibleItems.map((item) => {
+        const Icon = item.icon;
+        return (
+          <NavLink
+            key={item.to}
+            to={item.to}
+            end={item.to === '/'}
+            onClick={onSelect}
+            className={({ isActive }) =>
+              clsx(
+                'flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium transition-colors',
+                isActive
+                  ? 'bg-indigo-50 text-indigo-700'
+                  : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900',
+              )
+            }
+          >
+            <Icon className="h-4 w-4 shrink-0" />
+            {!collapsed && <span>{item.label}</span>}
+          </NavLink>
+        );
+      })}
+    </nav>
+  );
+
+  return (
+    <div className="flex min-h-screen bg-slate-50">
+      {/* Desktop Sidebar */}
+      <aside
+        className={clsx(
+          'hidden border-r border-slate-200 bg-white md:flex md:flex-col transition-all duration-200',
+          collapsed ? 'w-16' : 'w-64',
+        )}
+      >
+        <div className="flex h-16 items-center justify-between border-b border-slate-200 px-4">
+          {!collapsed && (
+            <Link to="/" className="flex items-center gap-2 font-bold text-slate-900">
+              <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-indigo-600 text-xs font-bold text-white">
+                EL
+              </span>
+              <span className="tracking-tight">ELMS</span>
+            </Link>
+          )}
+          <button
+            type="button"
+            onClick={() => setCollapsed((c) => !c)}
+            className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+            aria-label="Toggle sidebar"
+          >
+            {collapsed ? <ChevronRight className="h-4 w-4" /> : <ChevronLeft className="h-4 w-4" />}
+          </button>
+        </div>
+
+        {renderLinks()}
+
+        <div className="border-t border-slate-200 p-3">
+          <button
+            type="button"
+            onClick={() => void logout()}
+            className="flex w-full items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium text-slate-600 hover:bg-rose-50 hover:text-rose-700 cursor-pointer"
+          >
+            <LogOut className="h-4 w-4 shrink-0" />
+            {!collapsed && <span>Sign out</span>}
+          </button>
+        </div>
+      </aside>
+
+      {/* Mobile Drawer */}
+      {mobileOpen && (
+        <div className="fixed inset-0 z-50 flex md:hidden">
+          <div className="fixed inset-0 bg-slate-900/40" onClick={() => setMobileOpen(false)} />
+          <div className="relative flex w-64 flex-col bg-white shadow-xl">
+            <div className="flex h-16 items-center justify-between border-b border-slate-200 px-4">
+              <span className="font-bold text-slate-900">ELMS</span>
+              <button type="button" onClick={() => setMobileOpen(false)} className="p-1 text-slate-500">
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+            {renderLinks(() => setMobileOpen(false))}
+            <div className="border-t border-slate-200 p-3">
+              <button
+                type="button"
+                onClick={() => void logout()}
+                className="flex w-full items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium text-rose-700 hover:bg-rose-50"
+              >
+                <LogOut className="h-4 w-4" />
+                <span>Sign out</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Main Column */}
+      <div className="flex flex-1 flex-col min-w-0">
+        <header className="flex h-16 items-center justify-between border-b border-slate-200 bg-white px-4 sm:px-6">
+          <div className="flex items-center gap-3">
+            <button
+              type="button"
+              onClick={() => setMobileOpen(true)}
+              className="rounded-lg p-2 text-slate-600 hover:bg-slate-100 md:hidden"
+              aria-label="Open menu"
+            >
+              <Menu className="h-5 w-5" />
+            </button>
+            <div>
+              <div className="text-xs text-slate-500">
+                {user?.organization.name} <span className="mx-1">/</span> {currentNav?.label ?? 'Workspace'}
+              </div>
+              <h1 className="text-sm font-semibold text-slate-900 sm:text-base">
+                {currentNav?.label ?? 'ELMS'}
+              </h1>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-3">
+            <div className="hidden sm:flex items-center gap-1.5">
+              {user?.roles.map((r) => (
+                <Badge key={r.id} tone="indigo">
+                  {r.name}
+                </Badge>
+              ))}
+            </div>
+            <Link
+              to="/profile"
+              className="flex items-center gap-2 rounded-lg border border-slate-200 px-3 py-1.5 text-sm hover:bg-slate-50"
+            >
+              <UserCircle className="h-4 w-4 text-slate-500" />
+              <span className="hidden sm:inline font-medium text-slate-700">
+                {user?.employeeProfile?.legalName ?? user?.officialEmail}
+              </span>
+            </Link>
+          </div>
+        </header>
+
+        <main className="flex-1 p-4 sm:p-6">
+          <div className="mx-auto max-w-7xl">
+            <Outlet />
+          </div>
+        </main>
+      </div>
+    </div>
+  );
+}
