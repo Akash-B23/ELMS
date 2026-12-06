@@ -15,6 +15,17 @@ import { organizationsRouter, orgStructureRouter } from './modules/organizations
 import { rolesRouter } from './modules/roles/roles.routes.js';
 import { employeesRouter } from './modules/employees/employees.routes.js';
 import { auditRouter } from './modules/audit/audit.routes.js';
+import { adminLeaveTypesRouter, leaveTypesPublicRouter } from './modules/leave-types/leave-types.routes.js';
+import {
+  calendarsPublicRouter,
+  holidayCalendarsRouter,
+  workingCalendarsRouter,
+} from './modules/calendars/calendars.routes.js';
+import { adminPoliciesRouter } from './modules/policies/policies.routes.js';
+import { adminWorkflowsRouter } from './modules/workflows/workflows.routes.js';
+import { leavesRouter } from './modules/leaves/leaves.routes.js';
+import { approvalsRouter } from './modules/approvals/approvals.routes.js';
+import { balancesRouter } from './modules/balances/balances.routes.js';
 
 export function createApp() {
   const app = express();
@@ -41,6 +52,16 @@ export function createApp() {
   app.use('/api/v1/roles', rolesRouter);
   app.use('/api/v1/employees', employeesRouter);
   app.use('/api/v1/audit-logs', auditRouter);
+  app.use('/api/v1/leave-types', leaveTypesPublicRouter);
+  app.use('/api/v1/admin/leave-types', adminLeaveTypesRouter);
+  app.use('/api/v1/admin/working-calendars', workingCalendarsRouter);
+  app.use('/api/v1/admin/holiday-calendars', holidayCalendarsRouter);
+  app.use('/api/v1/calendars', calendarsPublicRouter);
+  app.use('/api/v1/admin/leave-policies', adminPoliciesRouter);
+  app.use('/api/v1/admin/workflows', adminWorkflowsRouter);
+  app.use('/api/v1/leaves', leavesRouter);
+  app.use('/api/v1/approvals', approvalsRouter);
+  app.use('/api/v1/balances', balancesRouter);
 
   app.use((req, res) => {
     res.status(404).json({

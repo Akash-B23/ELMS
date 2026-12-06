@@ -41,6 +41,9 @@ interface EmployeeRecord {
   designation: RefItem;
   location: RefItem;
   employmentType: RefItem;
+  workingCalendar: RefItem | null;
+  holidayCalendar: RefItem | null;
+  leavePolicy: RefItem | null;
   user: { id: string; status: string };
   managers: Array<{ relationshipType: string; manager: { id: string; employeeId: string; legalName: string } }>;
 }
@@ -106,6 +109,16 @@ export function EmployeesPage() {
     queryKey: ['structure', 'employment-types'],
     queryFn: async () => (await apiFetch<RefItem[]>('/admin/structure/employment-types')).data,
   });
+  const workingCalsQuery = useQuery({
+    queryKey: ['working-calendars'],
+    enabled: hasPermission(PERMISSIONS.CALENDAR_MANAGE),
+    queryFn: async () => (await apiFetch<RefItem[]>('/admin/working-calendars')).data,
+  });
+  const holidayCalsQuery = useQuery({
+    queryKey: ['holiday-calendars'],
+    enabled: hasPermission(PERMISSIONS.CALENDAR_MANAGE),
+    queryFn: async () => (await apiFetch<RefItem[]>('/admin/holiday-calendars')).data,
+  });
 
   const historyQuery = useQuery({
     queryKey: ['employees', historyTarget?.id, 'history'],
@@ -170,6 +183,8 @@ export function EmployeesPage() {
   const [editLegalName, setEditLegalName] = useState('');
   const [editStatus, setEditStatus] = useState('ACTIVE');
   const [editDeptId, setEditDeptId] = useState('');
+  const [editWorkCalId, setEditWorkCalId] = useState('');
+  const [editHolCalId, setEditHolCalId] = useState('');
   const [editReason, setEditReason] = useState('');
 
   const openEdit = (emp: EmployeeRecord) => {
@@ -177,6 +192,8 @@ export function EmployeesPage() {
     setEditLegalName(emp.legalName);
     setEditStatus(emp.employmentStatus);
     setEditDeptId(emp.department.id);
+    setEditWorkCalId(emp.workingCalendar?.id ?? '');
+    setEditHolCalId(emp.holidayCalendar?.id ?? '');
     setEditReason('');
     setFormError(null);
   };
@@ -293,7 +310,12 @@ export function EmployeesPage() {
                           <div>{emp.department.name}</div>
                           <div className="text-xs text-slate-500">{emp.designation.name}</div>
                         </td>
-                        <td className="px-4 py-3 text-slate-600">{emp.location.name}</td>
+                        <td className="px-4 py-3 text-slate-600">
+                          <div>{emp.location.name}</div>
+                          <div className="text-xs text-slate-400">
+                            {emp.leavePolicy?.name ?? 'No policy'} · {emp.workingCalendar?.code ?? 'No schedule'}
+                          </div>
+                        </td>
                         <td className="px-4 py-3 text-slate-600">{primaryMgr?.legalName ?? '—'}</td>
                         <td className="px-4 py-3">
                           <Badge tone={emp.employmentStatus === 'ACTIVE' ? 'emerald' : 'amber'}>
@@ -470,6 +492,32 @@ export function EmployeesPage() {
                 ))}
               </Select>
             </div>
+            {workingCalsQuery.data && (
+              <div>
+                <Label>Working Calendar</Label>
+                <Select value={editWorkCalId} onChange={(e) => setEditWorkCalId(e.target.value)}>
+                  <option value="">Unassigned</option>
+                  {workingCalsQuery.data.map((wc) => (
+                    <option key={wc.id} value={wc.id}>
+                      {wc.name}
+                    </option>
+                  ))}
+                </Select>
+              </div>
+            )}
+            {holidayCalsQuery.data && (
+              <div>
+                <Label>Holiday Calendar</Label>
+                <Select value={editHolCalId} onChange={(e) => setEditHolCalId(e.target.value)}>
+                  <option value="">Unassigned</option>
+                  {holidayCalsQuery.data.map((hc) => (
+                    <option key={hc.id} value={hc.id}>
+                      {hc.name}
+                    </option>
+                  ))}
+                </Select>
+              </div>
+            )}
             <div>
               <Label>Change Reason</Label>
               <Input value={editReason} onChange={(e) => setEditReason(e.target.value)} placeholder="Audit reason" />
@@ -486,6 +534,8 @@ export function EmployeesPage() {
                       legalName: editLegalName,
                       departmentId: editDeptId,
                       employmentStatus: editStatus,
+                      workScheduleId: editWorkCalId || null,
+                      holidayCalendarId: editHolCalId || null,
                       reason: editReason || undefined,
                     },
                   })

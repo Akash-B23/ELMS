@@ -49,6 +49,142 @@ enum TokenPurpose {
   PASSWORD_RESET
 }
 
+enum LeaveCategory {
+  LEAVE
+  WFH
+}
+
+enum ScheduleType {
+  MON_FRI
+  MON_SAT
+  CUSTOM
+  ROTATING
+}
+
+enum HolidayType {
+  PUBLIC
+  REGIONAL
+  COMPANY
+  OPTIONAL
+  RESTRICTED
+}
+
+enum AccrualFrequency {
+  FRONT_LOADED
+  MONTHLY
+  QUARTERLY
+  DAILY
+  CUSTOM
+}
+
+enum ProrationMethod {
+  NONE
+  DAILY_PRO_RATA
+  MONTHLY_CUTOFF
+}
+
+enum RoundingMode {
+  NONE
+  NEAREST_HALF
+  FLOOR_HALF
+  CEIL_HALF
+  NEAREST_QUARTER
+}
+
+enum ConsumptionPriority {
+  CARRY_FORWARD_FIRST
+  CURRENT_FIRST
+}
+
+enum PolicyVersionStatus {
+  DRAFT
+  ACTIVE
+  ARCHIVED
+}
+
+enum LeaveApplicationStatus {
+  DRAFT
+  SUBMITTED
+  PENDING_APPROVAL
+  PENDING_HR_REVIEW
+  PENDING_MANAGER_APPROVAL
+  PENDING_ADDITIONAL_APPROVAL
+  APPROVED
+  PARTIALLY_APPROVED
+  REJECTED
+  CANCELLED
+  CANCELLATION_REQUESTED
+  CANCELLATION_PENDING_APPROVAL
+  REVOKED
+  EXPIRED
+  WITHDRAWN
+}
+
+enum HalfDaySession {
+  FULL
+  FIRST_HALF
+  SECOND_HALF
+  HOURLY
+}
+
+enum DayClassification {
+  WORKING
+  WEEKEND
+  HOLIDAY
+  SANDWICH
+}
+
+enum LedgerTxType {
+  OPENING
+  ACCRUAL
+  CARRY_FORWARD
+  ADJUSTMENT
+  RESERVE
+  RELEASE
+  CONSUME
+  EXPIRY
+  ENCASHMENT
+  REVERSAL
+}
+
+enum ApprovalMode {
+  SEQUENTIAL
+  PARALLEL
+}
+
+enum ApproverType {
+  REPORTING_MANAGER
+  SECONDARY_MANAGER
+  DEPARTMENT_HEAD
+  HR_ADMIN
+  SPECIFIC_USER
+  ROLE
+}
+
+enum ApprovalAssignmentStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  DELEGATED
+  ESCALATED
+  REASSIGNED
+  CANCELLED
+}
+
+enum ApprovalActionType {
+  APPROVE
+  REJECT
+  REQUEST_INFO
+  DELEGATE
+  ESCALATE
+  REASSIGN
+}
+
+enum CommentVisibility {
+  ALL
+  APPROVERS_HR
+}
+
 model Organization {
   id              String    @id @default(uuid()) @db.Uuid
   name            String    @db.VarChar(160)
@@ -71,10 +207,30 @@ model Organization {
   employees         EmployeeProfile[]
   relationships     ReportingRelationship[]
   employmentHistory EmployeeEmploymentHistory[]
-  roles             Role[]
-  userRoles         UserRole[]
-  auditLogs         AuditLog[]
+  roles              Role[]
+  userRoles          UserRole[]
+  auditLogs          AuditLog[]
   verificationTokens VerificationToken[]
+  workingCalendars   WorkingCalendar[]
+  holidayCalendars   HolidayCalendar[]
+  holidays           Holiday[]
+  leaveTypes         LeaveType[]
+  leavePolicies      LeavePolicy[]
+  leavePolicyVersions LeavePolicyVersion[]
+  leaveEntitlements  LeaveEntitlement[]
+  employeeLeavePolicies EmployeeLeavePolicy[]
+  leaveBalanceAccounts  LeaveBalanceAccount[]
+  leaveBalanceTransactions LeaveBalanceTransaction[]
+  leaveApplications     LeaveApplication[]
+  leaveAttachments      LeaveAttachment[]
+  leaveApplicationHistories LeaveApplicationHistory[]
+  leaveApplicationComments  LeaveApplicationComment[]
+  approvalWorkflows         ApprovalWorkflow[]
+  approvalAssignments       ApprovalAssignment[]
+  approvalActions           ApprovalAction[]
+  approvalDelegations       ApprovalDelegation[]
+  approvalEscalations       ApprovalEscalation[]
+  scheduledJobs         ScheduledJob[]
 
   @@map("organizations")
 }
@@ -135,6 +291,19 @@ model User {
   auditLogs          AuditLog[]          @relation("AuditActor")
   verificationTokens VerificationToken[]
   employmentChanges  EmployeeEmploymentHistory[] @relation("HistoryChangedBy")
+  assignedPolicies   EmployeeLeavePolicy[]       @relation("PolicyAssignedBy")
+  ledgerTransactions LeaveBalanceTransaction[]   @relation("LedgerActor")
+  uploadedAttachments LeaveAttachment[]          @relation("AttachmentUploader")
+  leaveHistoryEntries LeaveApplicationHistory[]  @relation("LeaveHistoryActor")
+  leaveComments       LeaveApplicationComment[]  @relation("LeaveCommentAuthor")
+  assignedApprovals   ApprovalAssignment[]       @relation("AssignedApprover")
+  delegatedApprovals  ApprovalAssignment[]       @relation("DelegatedFromApprover")
+  approvalActions     ApprovalAction[]           @relation("ApprovalActionActor")
+  delegationsGiven    ApprovalDelegation[]       @relation("DelegationDelegator")
+  delegationsReceived ApprovalDelegation[]       @relation("DelegationDelegate")
+  delegationsCreated  ApprovalDelegation[]       @relation("DelegationCreatedBy")
+  escalationsFrom     ApprovalEscalation[]       @relation("EscalatedFromUser")
+  escalationsTo       ApprovalEscalation[]       @relation("EscalatedToUser")
 
   @@unique([organizationId, officialEmail])
   @@unique([organizationId, employeeCodeLogin])
@@ -254,8 +423,9 @@ model Location {
   createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt      DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
 
-  organization Organization      @relation(fields: [organizationId], references: [id], onDelete: Restrict)
-  employees    EmployeeProfile[]
+  organization     Organization      @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  employees        EmployeeProfile[]
+  holidayCalendars HolidayCalendar[]
 
   @@unique([organizationId, code])
   @@index([organizationId, isActive])
@@ -272,8 +442,9 @@ model EmploymentType {
   createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt      DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
 
-  organization Organization      @relation(fields: [organizationId], references: [id], onDelete: Restrict)
-  employees    EmployeeProfile[]
+  organization      Organization       @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  employees         EmployeeProfile[]
+  leaveEntitlements LeaveEntitlement[]
 
   @@unique([organizationId, code])
   @@index([organizationId, isActive])
@@ -315,9 +486,17 @@ model EmployeeProfile {
   department        Department                  @relation(fields: [departmentId], references: [id], onDelete: Restrict)
   designation       Designation                 @relation(fields: [designationId], references: [id], onDelete: Restrict)
   location          Location                    @relation(fields: [locationId], references: [id], onDelete: Restrict)
+  workingCalendar   WorkingCalendar?            @relation(fields: [workScheduleId], references: [id], onDelete: SetNull)
+  holidayCalendar   HolidayCalendar?            @relation(fields: [holidayCalendarId], references: [id], onDelete: SetNull)
+  leavePolicy       LeavePolicy?                @relation(fields: [leavePolicyId], references: [id], onDelete: SetNull)
   managers          ReportingRelationship[]     @relation("EmployeeReportsTo")
   directReports     ReportingRelationship[]     @relation("ManagerOfEmployee")
   employmentHistory EmployeeEmploymentHistory[]
+  policyAssignments EmployeeLeavePolicy[]
+  balanceAccounts   LeaveBalanceAccount[]
+  balanceTransactions LeaveBalanceTransaction[]
+  leaveApplications LeaveApplication[]
+  handoverApplications LeaveApplication[] @relation("LeaveHandoverPerson")
 
   @@unique([organizationId, employeeId])
   @@unique([organizationId, officialEmail])
@@ -448,4 +627,616 @@ model AuditLog {
   @@index([organizationId, createdAt(sort: Desc)])
   @@index([organizationId, entityType, entityId])
   @@map("audit_logs")
+}
+
+// --- Phase 2: Leave Types, Working Calendars, Holiday Calendars & Leave Policies ---
+
+model WorkingCalendar {
+  id              String       @id @default(uuid()) @db.Uuid
+  organizationId  String       @map("organization_id") @db.Uuid
+  name            String       @db.VarChar(120)
+  code            String       @db.VarChar(40)
+  scheduleType    ScheduleType @default(MON_FRI) @map("schedule_type")
+  hoursPerDay     Decimal      @default(8.00) @map("hours_per_day") @db.Decimal(4, 2)
+  cycleLengthDays Int          @default(7) @map("cycle_length_days")
+  isDefault       Boolean      @default(false) @map("is_default")
+  isActive        Boolean      @default(true) @map("is_active")
+  deletedAt       DateTime?    @map("deleted_at") @db.Timestamptz(6)
+  createdAt       DateTime     @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt       DateTime     @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  organization Organization         @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  days         WorkingCalendarDay[]
+  employees    EmployeeProfile[]
+
+  @@unique([organizationId, code])
+  @@index([organizationId, isActive])
+  @@map("working_calendars")
+}
+
+model WorkingCalendarDay {
+  id                String  @id @default(uuid()) @db.Uuid
+  workingCalendarId String  @map("working_calendar_id") @db.Uuid
+  dayIndex          Int     @map("day_index")
+  isWorking         Boolean @default(true) @map("is_working")
+  startTime         String? @map("start_time") @db.VarChar(5)
+  endTime           String? @map("end_time") @db.VarChar(5)
+  breakMinutes      Int     @default(60) @map("break_minutes")
+  isHalfDay         Boolean @default(false) @map("is_half_day")
+
+  workingCalendar WorkingCalendar @relation(fields: [workingCalendarId], references: [id], onDelete: Cascade)
+
+  @@unique([workingCalendarId, dayIndex])
+  @@map("working_calendar_days")
+}
+
+model HolidayCalendar {
+  id             String    @id @default(uuid()) @db.Uuid
+  organizationId String    @map("organization_id") @db.Uuid
+  name           String    @db.VarChar(120)
+  code           String    @db.VarChar(40)
+  year           Int
+  locationId     String?   @map("location_id") @db.Uuid
+  isDefault      Boolean   @default(false) @map("is_default")
+  isActive       Boolean   @default(true) @map("is_active")
+  deletedAt      DateTime? @map("deleted_at") @db.Timestamptz(6)
+  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  organization Organization      @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  location     Location?         @relation(fields: [locationId], references: [id], onDelete: SetNull)
+  holidays     Holiday[]
+  employees    EmployeeProfile[]
+
+  @@unique([organizationId, code, year])
+  @@index([organizationId, year, isActive])
+  @@map("holiday_calendars")
+}
+
+model Holiday {
+  id                String      @id @default(uuid()) @db.Uuid
+  organizationId    String      @map("organization_id") @db.Uuid
+  holidayCalendarId String      @map("holiday_calendar_id") @db.Uuid
+  name              String      @db.VarChar(160)
+  date              DateTime    @db.Date
+  holidayType       HolidayType @default(PUBLIC) @map("holiday_type")
+  isHalfDay         Boolean     @default(false) @map("is_half_day")
+  description       String?     @db.VarChar(300)
+  createdAt         DateTime    @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  organization    Organization    @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  holidayCalendar HolidayCalendar @relation(fields: [holidayCalendarId], references: [id], onDelete: Cascade)
+
+  @@unique([holidayCalendarId, date, name])
+  @@index([organizationId, date])
+  @@map("holidays")
+}
+
+model LeaveType {
+  id                      String        @id @default(uuid()) @db.Uuid
+  organizationId          String        @map("organization_id") @db.Uuid
+  code                    String        @db.VarChar(40)
+  name                    String        @db.VarChar(120)
+  description             String?       @db.VarChar(400)
+  displayColor            String        @default("#4f46e5") @map("display_color") @db.VarChar(20)
+  category                LeaveCategory @default(LEAVE)
+  isPaid                  Boolean       @default(true) @map("is_paid")
+  isActive                Boolean       @default(true) @map("is_active")
+  allowHalfDay            Boolean       @default(true) @map("allow_half_day")
+  allowHourly             Boolean       @default(false) @map("allow_hourly")
+  allowNegativeBalance    Boolean       @default(false) @map("allow_negative_balance")
+  allowBackdated          Boolean       @default(true) @map("allow_backdated")
+  attachmentRequired      Boolean       @default(false) @map("attachment_required")
+  attachmentThresholdDays Int?          @map("attachment_threshold_days")
+  eligibilityJson         Json?         @map("eligibility_json")
+  effectiveFrom           DateTime      @default(now()) @map("effective_from") @db.Date
+  effectiveTo             DateTime?     @map("effective_to") @db.Date
+  deletedAt               DateTime?     @map("deleted_at") @db.Timestamptz(6)
+  createdAt               DateTime      @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt               DateTime      @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  organization     Organization           @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  policyLeaveTypes LeavePolicyLeaveType[]
+  balanceAccounts  LeaveBalanceAccount[]
+  balanceTransactions LeaveBalanceTransaction[]
+  leaveApplications LeaveApplication[]
+
+  @@unique([organizationId, code])
+  @@index([organizationId, isActive])
+  @@map("leave_types")
+}
+
+model LeavePolicy {
+  id             String    @id @default(uuid()) @db.Uuid
+  organizationId String    @map("organization_id") @db.Uuid
+  name           String    @db.VarChar(160)
+  code           String    @db.VarChar(40)
+  description    String?   @db.VarChar(400)
+  isActive       Boolean   @default(true) @map("is_active")
+  deletedAt      DateTime? @map("deleted_at") @db.Timestamptz(6)
+  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  organization        Organization          @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  versions            LeavePolicyVersion[]
+  employeeAssignments EmployeeLeavePolicy[]
+  employees           EmployeeProfile[]
+
+  @@unique([organizationId, code])
+  @@index([organizationId, isActive])
+  @@map("leave_policies")
+}
+
+model LeavePolicyVersion {
+  id                   String              @id @default(uuid()) @db.Uuid
+  organizationId       String              @map("organization_id") @db.Uuid
+  policyId             String              @map("policy_id") @db.Uuid
+  versionNumber        Int                 @map("version_number")
+  effectiveFrom        DateTime            @map("effective_from") @db.Date
+  effectiveTo          DateTime?           @map("effective_to") @db.Date
+  leaveYearType        String              @default("CALENDAR") @map("leave_year_type") @db.VarChar(20)
+  leaveYearStartMonth  Int                 @default(1) @map("leave_year_start_month")
+  pendingStrategy      String              @default("RESERVE_ON_SUBMIT") @map("pending_strategy") @db.VarChar(32)
+  eligibilityRulesJson Json?               @map("eligibility_rules_json")
+  status               PolicyVersionStatus @default(DRAFT)
+  createdAt            DateTime            @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt            DateTime            @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  organization Organization           @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  policy       LeavePolicy            @relation(fields: [policyId], references: [id], onDelete: Cascade)
+  leaveTypes   LeavePolicyLeaveType[]
+  leaveApplications LeaveApplication[]
+
+  @@unique([policyId, versionNumber])
+  @@index([organizationId, policyId, status, effectiveFrom])
+  @@map("leave_policy_versions")
+}
+
+model LeavePolicyLeaveType {
+  id                 String   @id @default(uuid()) @db.Uuid
+  policyVersionId    String   @map("policy_version_id") @db.Uuid
+  leaveTypeId        String   @map("leave_type_id") @db.Uuid
+  annualEntitlement  Decimal  @default(0) @map("annual_entitlement") @db.Decimal(6, 2)
+  minDuration        Decimal  @default(0.50) @map("min_duration") @db.Decimal(5, 2)
+  maxDuration        Decimal? @map("max_duration") @db.Decimal(5, 2)
+  maxConsecutiveDays Int?     @map("max_consecutive_days")
+  advanceNoticeDays  Int      @default(0) @map("advance_notice_days")
+  bookingHorizonDays Int?     @map("booking_horizon_days")
+  probationEligible  Boolean  @default(true) @map("probation_eligible")
+  maxNegativeBalance Decimal  @default(0) @map("max_negative_balance") @db.Decimal(5, 2)
+  backdateLimitDays  Int?     @map("backdate_limit_days")
+  sandwichRuleJson   Json     @default("{\"mode\":\"DISABLED\"}") @map("sandwich_rule_json")
+  approvalWorkflowId String?  @map("approval_workflow_id") @db.Uuid
+
+  policyVersion    LeavePolicyVersion     @relation(fields: [policyVersionId], references: [id], onDelete: Cascade)
+  leaveType        LeaveType              @relation(fields: [leaveTypeId], references: [id], onDelete: Restrict)
+  approvalWorkflow ApprovalWorkflow?      @relation(fields: [approvalWorkflowId], references: [id], onDelete: SetNull)
+  entitlements     LeaveEntitlement[]
+  accrualRule      LeaveAccrualRule?
+  carryForwardRule LeaveCarryForwardRule?
+  encashmentRule   LeaveEncashmentRule?
+
+  @@unique([policyVersionId, leaveTypeId])
+  @@map("leave_policy_leave_types")
+}
+
+model LeaveEntitlement {
+  id                String  @id @default(uuid()) @db.Uuid
+  organizationId    String  @map("organization_id") @db.Uuid
+  policyLeaveTypeId String  @map("policy_leave_type_id") @db.Uuid
+  employmentTypeId  String? @map("employment_type_id") @db.Uuid
+  tenureMinMonths   Int?    @map("tenure_min_months")
+  tenureMaxMonths   Int?    @map("tenure_max_months")
+  entitlementDays   Decimal @map("entitlement_days") @db.Decimal(6, 2)
+
+  organization    Organization         @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  policyLeaveType LeavePolicyLeaveType @relation(fields: [policyLeaveTypeId], references: [id], onDelete: Cascade)
+  employmentType  EmploymentType?      @relation(fields: [employmentTypeId], references: [id], onDelete: SetNull)
+
+  @@index([organizationId, policyLeaveTypeId])
+  @@map("leave_entitlements")
+}
+
+model LeaveAccrualRule {
+  id                 String           @id @default(uuid()) @db.Uuid
+  policyLeaveTypeId  String           @unique @map("policy_leave_type_id") @db.Uuid
+  frequency          AccrualFrequency @default(MONTHLY)
+  accrualDay         Int?             @map("accrual_day")
+  prorationMethod    ProrationMethod  @default(DAILY_PRO_RATA) @map("proration_method")
+  joiningCutoffDay   Int?             @map("joining_cutoff_day")
+  roundingMode       RoundingMode     @default(NEAREST_HALF) @map("rounding_mode")
+  customScheduleJson Json?            @map("custom_schedule_json")
+
+  policyLeaveType LeavePolicyLeaveType @relation(fields: [policyLeaveTypeId], references: [id], onDelete: Cascade)
+
+  @@map("leave_accrual_rules")
+}
+
+model LeaveCarryForwardRule {
+  id                  String              @id @default(uuid()) @db.Uuid
+  policyLeaveTypeId   String              @unique @map("policy_leave_type_id") @db.Uuid
+  enabled             Boolean             @default(false)
+  maxCarryForwardDays Decimal             @default(0) @map("max_carry_forward_days") @db.Decimal(6, 2)
+  expiryMonths        Int?                @map("expiry_months")
+  expiryDateRule      String?             @map("expiry_date_rule") @db.VarChar(40)
+  consumptionPriority ConsumptionPriority @default(CARRY_FORWARD_FIRST) @map("consumption_priority")
+
+  policyLeaveType LeavePolicyLeaveType @relation(fields: [policyLeaveTypeId], references: [id], onDelete: Cascade)
+
+  @@map("leave_carry_forward_rules")
+}
+
+model LeaveEncashmentRule {
+  id                 String  @id @default(uuid()) @db.Uuid
+  policyLeaveTypeId  String  @unique @map("policy_leave_type_id") @db.Uuid
+  enabled            Boolean @default(false)
+  minBalanceToRetain Decimal @default(0) @map("min_balance_to_retain") @db.Decimal(6, 2)
+  maxEncashmentDays  Decimal @default(0) @map("max_encashment_days") @db.Decimal(6, 2)
+  requiresHrApproval Boolean @default(true) @map("requires_hr_approval")
+
+  policyLeaveType LeavePolicyLeaveType @relation(fields: [policyLeaveTypeId], references: [id], onDelete: Cascade)
+
+  @@map("leave_encashment_rules")
+}
+
+model EmployeeLeavePolicy {
+  id             String    @id @default(uuid()) @db.Uuid
+  organizationId String    @map("organization_id") @db.Uuid
+  employeeId     String    @map("employee_id") @db.Uuid
+  policyId       String    @map("policy_id") @db.Uuid
+  effectiveFrom  DateTime  @map("effective_from") @db.Date
+  effectiveTo    DateTime? @map("effective_to") @db.Date
+  assignedById   String?   @map("assigned_by") @db.Uuid
+  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  organization Organization    @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  employee     EmployeeProfile @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  policy       LeavePolicy     @relation(fields: [policyId], references: [id], onDelete: Restrict)
+  assignedBy   User?           @relation("PolicyAssignedBy", fields: [assignedById], references: [id], onDelete: SetNull)
+
+  @@index([organizationId, employeeId, effectiveFrom(sort: Desc)])
+  @@map("employee_leave_policies")
+}
+
+// --- Phase 3: Leave Balances, Append-Only Ledger & Leave Applications ---
+
+model LeaveBalanceAccount {
+  id               String   @id @default(uuid()) @db.Uuid
+  organizationId   String   @map("organization_id") @db.Uuid
+  employeeId       String   @map("employee_id") @db.Uuid
+  leaveTypeId      String   @map("leave_type_id") @db.Uuid
+  leaveYear        Int      @map("leave_year")
+  openingBalance   Decimal  @default(0) @map("opening_balance") @db.Decimal(8, 3)
+  accrued          Decimal  @default(0) @db.Decimal(8, 3)
+  carryForward     Decimal  @default(0) @map("carry_forward") @db.Decimal(8, 3)
+  adjusted         Decimal  @default(0) @db.Decimal(8, 3)
+  pendingReserved  Decimal  @default(0) @map("pending_reserved") @db.Decimal(8, 3)
+  consumed         Decimal  @default(0) @db.Decimal(8, 3)
+  expired          Decimal  @default(0) @db.Decimal(8, 3)
+  encashed         Decimal  @default(0) @db.Decimal(8, 3)
+  availableBalance Decimal  @default(0) @map("available_balance") @db.Decimal(8, 3)
+  version          Int      @default(1)
+  createdAt        DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt        DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  organization Organization              @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  employee     EmployeeProfile           @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  leaveType    LeaveType                 @relation(fields: [leaveTypeId], references: [id], onDelete: Restrict)
+  transactions LeaveBalanceTransaction[]
+
+  @@unique([organizationId, employeeId, leaveTypeId, leaveYear])
+  @@index([organizationId, employeeId, leaveYear])
+  @@map("leave_balance_accounts")
+}
+
+model LeaveBalanceTransaction {
+  id                    String       @id @default(uuid()) @db.Uuid
+  organizationId        String       @map("organization_id") @db.Uuid
+  balanceAccountId      String       @map("balance_account_id") @db.Uuid
+  employeeId            String       @map("employee_id") @db.Uuid
+  leaveTypeId           String       @map("leave_type_id") @db.Uuid
+  leaveApplicationId    String?      @map("leave_application_id") @db.Uuid
+  txType                LedgerTxType @map("tx_type")
+  amount                Decimal      @db.Decimal(8, 3)
+  balanceAfter          Decimal      @map("balance_after") @db.Decimal(8, 3)
+  periodKey             String?      @map("period_key") @db.VarChar(40)
+  idempotencyKey        String       @map("idempotency_key") @db.VarChar(200)
+  reversedTransactionId String?      @map("reversed_transaction_id") @db.Uuid
+  reason                String       @db.VarChar(500)
+  actorId               String?      @map("actor_id") @db.Uuid
+  createdAt             DateTime     @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  organization        Organization              @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  balanceAccount      LeaveBalanceAccount       @relation(fields: [balanceAccountId], references: [id], onDelete: Restrict)
+  employee            EmployeeProfile           @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  leaveType           LeaveType                 @relation(fields: [leaveTypeId], references: [id], onDelete: Restrict)
+  leaveApplication    LeaveApplication?         @relation(fields: [leaveApplicationId], references: [id], onDelete: SetNull)
+  reversedTransaction LeaveBalanceTransaction?  @relation("LedgerReversal", fields: [reversedTransactionId], references: [id], onDelete: Restrict)
+  reversals           LeaveBalanceTransaction[] @relation("LedgerReversal")
+  actor               User?                     @relation("LedgerActor", fields: [actorId], references: [id], onDelete: SetNull)
+
+  @@unique([organizationId, idempotencyKey])
+  @@unique([organizationId, employeeId, leaveTypeId, txType, periodKey])
+  @@index([organizationId, balanceAccountId, createdAt(sort: Desc)])
+  @@index([organizationId, employeeId, createdAt(sort: Desc)])
+  @@map("leave_balance_transactions")
+}
+
+model LeaveApplication {
+  id                   String                 @id @default(uuid()) @db.Uuid
+  organizationId       String                 @map("organization_id") @db.Uuid
+  referenceNumber      String                 @map("reference_number") @db.VarChar(40)
+  employeeId           String                 @map("employee_id") @db.Uuid
+  leaveTypeId          String                 @map("leave_type_id") @db.Uuid
+  policyVersionId      String                 @map("policy_version_id") @db.Uuid
+  policySnapshotJson   Json                   @map("policy_snapshot_json")
+  workflowSnapshotJson Json                   @map("workflow_snapshot_json")
+  leaveYear            Int                    @map("leave_year")
+  startDate            DateTime               @map("start_date") @db.Date
+  endDate              DateTime               @map("end_date") @db.Date
+  startHalf            HalfDaySession         @default(FULL) @map("start_half")
+  endHalf              HalfDaySession         @default(FULL) @map("end_half")
+  startTime            String?                @map("start_time") @db.VarChar(5)
+  endTime              String?                @map("end_time") @db.VarChar(5)
+  timezone             String                 @db.VarChar(64)
+  calendarDays         Int                    @map("calendar_days")
+  workingDays          Decimal                @map("working_days") @db.Decimal(8, 3)
+  weekendDays          Int                    @map("weekend_days")
+  holidayDays          Int                    @map("holiday_days")
+  sandwichDays         Int                    @map("sandwich_days")
+  requestedUnits       Decimal                @map("requested_units") @db.Decimal(8, 3)
+  deductibleUnits      Decimal                @map("deductible_units") @db.Decimal(8, 3)
+  reason               String                 @db.VarChar(1000)
+  handoverPersonId     String?                @map("handover_person_id") @db.Uuid
+  handoverNotes        String?                @map("handover_notes") @db.VarChar(1000)
+  contactDetails       String?                @map("contact_details") @db.VarChar(255)
+  status               LeaveApplicationStatus @default(DRAFT)
+  currentStep          Int                    @default(0) @map("current_step")
+  idempotencyKey       String?                @map("idempotency_key") @db.VarChar(200)
+  submittedAt          DateTime?              @map("submitted_at") @db.Timestamptz(6)
+  createdAt            DateTime               @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt            DateTime               @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  organization       Organization              @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  employee           EmployeeProfile           @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  leaveType          LeaveType                 @relation(fields: [leaveTypeId], references: [id], onDelete: Restrict)
+  policyVersion      LeavePolicyVersion        @relation(fields: [policyVersionId], references: [id], onDelete: Restrict)
+  handoverPerson     EmployeeProfile?          @relation("LeaveHandoverPerson", fields: [handoverPersonId], references: [id], onDelete: SetNull)
+  days               LeaveApplicationDay[]
+  attachments        LeaveAttachment[]
+  comments           LeaveApplicationComment[]
+  history            LeaveApplicationHistory[]
+  ledgerTransactions LeaveBalanceTransaction[]
+  assignments        ApprovalAssignment[]
+  approvalActions    ApprovalAction[]
+  escalations        ApprovalEscalation[]
+
+  @@unique([organizationId, referenceNumber])
+  @@unique([organizationId, idempotencyKey])
+  @@index([organizationId, status])
+  @@index([organizationId, employeeId, startDate, endDate])
+  @@index([organizationId, createdAt(sort: Desc)])
+  @@map("leave_applications")
+}
+
+model LeaveApplicationDay {
+  id                 String            @id @default(uuid()) @db.Uuid
+  leaveApplicationId String            @map("leave_application_id") @db.Uuid
+  date               DateTime          @db.Date
+  dayType            DayClassification @map("day_type")
+  unitValue          Decimal           @map("unit_value") @db.Decimal(6, 3)
+  isHalfDay          Boolean           @default(false) @map("is_half_day")
+  hours              Decimal?          @db.Decimal(5, 2)
+
+  leaveApplication LeaveApplication @relation(fields: [leaveApplicationId], references: [id], onDelete: Cascade)
+
+  @@unique([leaveApplicationId, date])
+  @@index([leaveApplicationId])
+  @@map("leave_application_days")
+}
+
+model LeaveAttachment {
+  id                 String   @id @default(uuid()) @db.Uuid
+  organizationId     String   @map("organization_id") @db.Uuid
+  leaveApplicationId String   @map("leave_application_id") @db.Uuid
+  fileName           String   @map("file_name") @db.VarChar(255)
+  mimeType           String   @map("mime_type") @db.VarChar(120)
+  sizeBytes          Int      @map("size_bytes")
+  storageKey         String   @map("storage_key") @db.VarChar(500)
+  uploadedById       String   @map("uploaded_by") @db.Uuid
+  createdAt          DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  organization     Organization     @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  leaveApplication LeaveApplication @relation(fields: [leaveApplicationId], references: [id], onDelete: Cascade)
+  uploadedBy       User             @relation("AttachmentUploader", fields: [uploadedById], references: [id], onDelete: Restrict)
+
+  @@index([organizationId, leaveApplicationId])
+  @@map("leave_attachments")
+}
+
+model LeaveApplicationHistory {
+  id                 String                  @id @default(uuid()) @db.Uuid
+  organizationId     String                  @map("organization_id") @db.Uuid
+  leaveApplicationId String                  @map("leave_application_id") @db.Uuid
+  fromStatus         LeaveApplicationStatus? @map("from_status")
+  toStatus           LeaveApplicationStatus  @map("to_status")
+  actorId            String?                 @map("actor_id") @db.Uuid
+  approvalStep       Int?                    @map("approval_step")
+  comment            String?                 @db.VarChar(500)
+  createdAt          DateTime                @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  organization     Organization     @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  leaveApplication LeaveApplication @relation(fields: [leaveApplicationId], references: [id], onDelete: Cascade)
+  actor            User?            @relation("LeaveHistoryActor", fields: [actorId], references: [id], onDelete: SetNull)
+
+  @@index([organizationId, leaveApplicationId, createdAt])
+  @@map("leave_application_history")
+}
+
+model ScheduledJob {
+  id             String    @id @default(uuid()) @db.Uuid
+  organizationId String    @map("organization_id") @db.Uuid
+  jobType        String    @map("job_type") @db.VarChar(64)
+  periodKey      String    @map("period_key") @db.VarChar(40)
+  status         String    @db.VarChar(32)
+  startedAt      DateTime  @default(now()) @map("started_at") @db.Timestamptz(6)
+  finishedAt     DateTime? @map("finished_at") @db.Timestamptz(6)
+  summaryJson    Json?     @map("summary_json")
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+
+  @@index([organizationId, jobType, periodKey])
+  @@map("scheduled_jobs")
+}
+
+// --- Phase 4: Approval Workflows, Assignments, Delegations & Escalations ---
+
+model LeaveApplicationComment {
+  id                 String            @id @default(uuid()) @db.Uuid
+  organizationId     String            @map("organization_id") @db.Uuid
+  leaveApplicationId String            @map("leave_application_id") @db.Uuid
+  authorId           String            @map("author_id") @db.Uuid
+  visibility         CommentVisibility @default(ALL)
+  body               String            @db.VarChar(2000)
+  createdAt          DateTime          @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  organization     Organization     @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  leaveApplication LeaveApplication @relation(fields: [leaveApplicationId], references: [id], onDelete: Cascade)
+  author           User             @relation("LeaveCommentAuthor", fields: [authorId], references: [id], onDelete: Restrict)
+
+  @@index([organizationId, leaveApplicationId, createdAt])
+  @@map("leave_application_comments")
+}
+
+model ApprovalWorkflow {
+  id               String    @id @default(uuid()) @db.Uuid
+  organizationId   String    @map("organization_id") @db.Uuid
+  name             String    @db.VarChar(160)
+  code             String    @db.VarChar(40)
+  description      String?   @db.VarChar(400)
+  routingRulesJson Json      @default("{}") @map("routing_rules_json")
+  isDefault        Boolean   @default(false) @map("is_default")
+  isActive         Boolean   @default(true) @map("is_active")
+  deletedAt        DateTime? @map("deleted_at") @db.Timestamptz(6)
+  createdAt        DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt        DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  organization     Organization           @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  steps            ApprovalWorkflowStep[]
+  policyLeaveTypes LeavePolicyLeaveType[]
+
+  @@unique([organizationId, code])
+  @@index([organizationId, isActive])
+  @@map("approval_workflows")
+}
+
+model ApprovalWorkflowStep {
+  id                       String        @id @default(uuid()) @db.Uuid
+  workflowId               String        @map("workflow_id") @db.Uuid
+  stepOrder                Int           @map("step_order")
+  mode                     ApprovalMode  @default(SEQUENTIAL)
+  approverType             ApproverType  @map("approver_type")
+  approverRefId            String?       @map("approver_ref_id") @db.Uuid
+  conditionJson            Json?         @map("condition_json")
+  slaHours                 Int?          @map("sla_hours")
+  escalationTargetType     ApproverType? @map("escalation_target_type")
+  escalationTargetId       String?       @map("escalation_target_id") @db.Uuid
+  allowAutoApproveOnTimeout Boolean      @default(false) @map("allow_auto_approve_on_timeout")
+
+  workflow ApprovalWorkflow @relation(fields: [workflowId], references: [id], onDelete: Cascade)
+
+  @@index([workflowId, stepOrder])
+  @@map("approval_workflow_steps")
+}
+
+model ApprovalAssignment {
+  id                 String                   @id @default(uuid()) @db.Uuid
+  organizationId     String                   @map("organization_id") @db.Uuid
+  leaveApplicationId String                   @map("leave_application_id") @db.Uuid
+  stepOrder          Int                      @map("step_order")
+  assignedApproverId String                   @map("assigned_approver_id") @db.Uuid
+  delegatedFromId    String?                  @map("delegated_from_id") @db.Uuid
+  status             ApprovalAssignmentStatus @default(PENDING)
+  dueAt              DateTime?                @map("due_at") @db.Timestamptz(6)
+  actedAt            DateTime?                @map("acted_at") @db.Timestamptz(6)
+  createdAt          DateTime                 @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt          DateTime                 @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  organization     Organization         @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  leaveApplication LeaveApplication     @relation(fields: [leaveApplicationId], references: [id], onDelete: Cascade)
+  assignedApprover User                 @relation("AssignedApprover", fields: [assignedApproverId], references: [id], onDelete: Restrict)
+  delegatedFrom    User?                @relation("DelegatedFromApprover", fields: [delegatedFromId], references: [id], onDelete: SetNull)
+  actions          ApprovalAction[]
+  escalations      ApprovalEscalation[]
+
+  @@index([organizationId, assignedApproverId, status])
+  @@index([organizationId, leaveApplicationId, stepOrder])
+  @@index([status, dueAt])
+  @@map("approval_assignments")
+}
+
+model ApprovalAction {
+  id                 String             @id @default(uuid()) @db.Uuid
+  organizationId     String             @map("organization_id") @db.Uuid
+  assignmentId       String             @map("assignment_id") @db.Uuid
+  leaveApplicationId String             @map("leave_application_id") @db.Uuid
+  actorId            String             @map("actor_id") @db.Uuid
+  action             ApprovalActionType
+  comment            String?            @db.VarChar(1000)
+  idempotencyKey     String?            @map("idempotency_key") @db.VarChar(200)
+  createdAt          DateTime           @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  organization     Organization       @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  assignment       ApprovalAssignment @relation(fields: [assignmentId], references: [id], onDelete: Cascade)
+  leaveApplication LeaveApplication   @relation(fields: [leaveApplicationId], references: [id], onDelete: Cascade)
+  actor            User               @relation("ApprovalActionActor", fields: [actorId], references: [id], onDelete: Restrict)
+
+  @@unique([organizationId, idempotencyKey])
+  @@index([organizationId, leaveApplicationId, createdAt])
+  @@map("approval_actions")
+}
+
+model ApprovalDelegation {
+  id           String   @id @default(uuid()) @db.Uuid
+  organizationId String @map("organization_id") @db.Uuid
+  delegatorId  String   @map("delegator_id") @db.Uuid
+  delegateId   String   @map("delegate_id") @db.Uuid
+  startDate    DateTime @map("start_date") @db.Date
+  endDate      DateTime @map("end_date") @db.Date
+  scopeJson    Json?    @map("scope_json")
+  reason       String?  @db.VarChar(500)
+  isActive     Boolean  @default(true) @map("is_active")
+  createdById  String?  @map("created_by") @db.Uuid
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt    DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  delegator    User         @relation("DelegationDelegator", fields: [delegatorId], references: [id], onDelete: Cascade)
+  delegate     User         @relation("DelegationDelegate", fields: [delegateId], references: [id], onDelete: Cascade)
+  createdBy    User?        @relation("DelegationCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+
+  @@index([organizationId, delegatorId, isActive, startDate, endDate])
+  @@index([organizationId, delegateId, isActive])
+  @@map("approval_delegations")
+}
+
+model ApprovalEscalation {
+  id                 String   @id @default(uuid()) @db.Uuid
+  organizationId     String   @map("organization_id") @db.Uuid
+  assignmentId       String   @map("assignment_id") @db.Uuid
+  leaveApplicationId String   @map("leave_application_id") @db.Uuid
+  escalatedFromId    String   @map("escalated_from_id") @db.Uuid
+  escalatedToId      String?  @map("escalated_to_id") @db.Uuid
+  reason             String   @db.VarChar(500)
+  autoApproved       Boolean  @default(false) @map("auto_approved")
+  createdAt          DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  organization     Organization       @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  assignment       ApprovalAssignment @relation(fields: [assignmentId], references: [id], onDelete: Cascade)
+  leaveApplication LeaveApplication   @relation(fields: [leaveApplicationId], references: [id], onDelete: Cascade)
+  escalatedFrom    User               @relation("EscalatedFromUser", fields: [escalatedFromId], references: [id], onDelete: Restrict)
+  escalatedTo      User?              @relation("EscalatedToUser", fields: [escalatedToId], references: [id], onDelete: SetNull)
+
+  @@index([organizationId, leaveApplicationId])
+  @@map("approval_escalations")
 }

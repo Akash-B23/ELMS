@@ -17,6 +17,18 @@ import { OrgStructurePage } from './features/admin/OrgStructurePage';
 import { RolesPage } from './features/admin/RolesPage';
 import { OrgSettingsPage } from './features/admin/OrgSettingsPage';
 import { AuditLogsPage } from './features/admin/AuditLogsPage';
+import { LeaveTypesPage } from './features/admin/LeaveTypesPage';
+import { CalendarsPage } from './features/admin/CalendarsPage';
+import { PoliciesPage } from './features/admin/PoliciesPage';
+import { WorkflowsPage } from './features/admin/WorkflowsPage';
+import { HolidayViewPage } from './features/calendars/HolidayViewPage';
+import { ApplyLeavePage } from './features/leaves/ApplyLeavePage';
+import { MyLeavesPage } from './features/leaves/MyLeavesPage';
+import { BalancesPage } from './features/leaves/BalancesPage';
+import { PendingApprovalsPage } from './features/approvals/PendingApprovalsPage';
+import { TeamOverviewPage } from './features/approvals/TeamOverviewPage';
+import { TeamCalendarPage } from './features/approvals/TeamCalendarPage';
+import { DelegationsPage } from './features/approvals/DelegationsPage';
 import { AppShell } from './components/layout/AppShell';
 import { LoadingSkeleton } from './components/ui/primitives';
 
@@ -63,7 +75,96 @@ export function App() {
               }
             >
               <Route path="/" element={<OverviewPage />} />
+              <Route
+                path="/leaves/apply"
+                element={
+                  <ProtectedRoute permission={PERMISSIONS.LEAVE_APPLY}>
+                    <ApplyLeavePage />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="/leaves"
+                element={
+                  <ProtectedRoute permission={PERMISSIONS.LEAVE_READ}>
+                    <MyLeavesPage />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="/balances"
+                element={
+                  <ProtectedRoute permission={PERMISSIONS.BALANCE_READ}>
+                    <BalancesPage />
+                  </ProtectedRoute>
+                }
+              />
+              <Route path="/holidays" element={<HolidayViewPage />} />
+              <Route
+                path="/team"
+                element={
+                  <ProtectedRoute permission={PERMISSIONS.LEAVE_APPROVE}>
+                    <TeamOverviewPage />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="/approvals"
+                element={
+                  <ProtectedRoute permission={PERMISSIONS.LEAVE_APPROVE}>
+                    <PendingApprovalsPage />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="/team-calendar"
+                element={
+                  <ProtectedRoute permission={PERMISSIONS.LEAVE_READ}>
+                    <TeamCalendarPage />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="/delegations"
+                element={
+                  <ProtectedRoute permission={PERMISSIONS.DELEGATION_MANAGE}>
+                    <DelegationsPage />
+                  </ProtectedRoute>
+                }
+              />
               <Route path="/profile" element={<ProfileSecurityPage />} />
+              <Route
+                path="/admin/workflows"
+                element={
+                  <ProtectedRoute permission={PERMISSIONS.POLICY_MANAGE}>
+                    <WorkflowsPage />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="/admin/leave-types"
+                element={
+                  <ProtectedRoute permission={PERMISSIONS.LEAVE_TYPE_MANAGE}>
+                    <LeaveTypesPage />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="/admin/calendars"
+                element={
+                  <ProtectedRoute permission={PERMISSIONS.CALENDAR_MANAGE}>
+                    <CalendarsPage />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="/admin/policies"
+                element={
+                  <ProtectedRoute permission={PERMISSIONS.POLICY_MANAGE}>
+                    <PoliciesPage />
+                  </ProtectedRoute>
+                }
+              />
               <Route
                 path="/employees"
                 element={

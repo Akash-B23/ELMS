@@ -1,6 +1,21 @@
 import React from 'react';
 import { Link } from 'react-router-dom';
-import { Building2, FileSearch, ShieldCheck, UserCircle, Users } from 'lucide-react';
+import {
+  Building2,
+  CalendarDays,
+  CalendarPlus,
+  CheckSquare,
+  ClipboardList,
+  FileSearch,
+  FileText,
+  GitBranch,
+  ShieldCheck,
+  Tags,
+  UserCheck,
+  UserCircle,
+  Users,
+  Wallet,
+} from 'lucide-react';
 import { PERMISSIONS } from '@elms/shared';
 import { useAuth } from '../auth/AuthContext';
 import { Badge, Card } from '../../components/ui/primitives';
@@ -9,6 +24,90 @@ export function OverviewPage() {
   const { user, hasPermission } = useAuth();
 
   const modules = [
+    {
+      title: 'Apply Leave',
+      description: 'Submit full-day, half-day, or hourly leave with live calculation & balance preview.',
+      to: '/leaves/apply',
+      icon: CalendarPlus,
+      show: hasPermission(PERMISSIONS.LEAVE_APPLY),
+    },
+    {
+      title: 'My Leave Applications',
+      description: 'Track leave requests, day-by-day breakdowns, drafts, and attachments.',
+      to: '/leaves',
+      icon: ClipboardList,
+      show: hasPermission(PERMISSIONS.LEAVE_READ),
+    },
+    {
+      title: 'Leave Balances & Ledger',
+      description: 'Inspect available balances, pending reservations, and append-only ledger history.',
+      to: '/balances',
+      icon: Wallet,
+      show: hasPermission(PERMISSIONS.BALANCE_READ),
+    },
+    {
+      title: 'Holiday Calendar',
+      description: 'View upcoming public and company holidays for your location.',
+      to: '/holidays',
+      icon: CalendarDays,
+      show: true,
+    },
+    {
+      title: 'Team Overview',
+      description: 'Monitor direct reports on leave today, upcoming absences, and team balances.',
+      to: '/team',
+      icon: Users,
+      show: hasPermission(PERMISSIONS.LEAVE_APPROVE),
+    },
+    {
+      title: 'Pending Approvals',
+      description: 'Approve, reject with reason, request info, or reassign routed leave requests.',
+      to: '/approvals',
+      icon: CheckSquare,
+      show: hasPermission(PERMISSIONS.LEAVE_APPROVE),
+    },
+    {
+      title: 'Team Calendar',
+      description: 'Scope-filtered monthly calendar of team leaves and organization holidays.',
+      to: '/team-calendar',
+      icon: CalendarDays,
+      show: hasPermission(PERMISSIONS.LEAVE_READ),
+    },
+    {
+      title: 'Approval Delegations',
+      description: 'Delegate approval authority with date ranges and optional leave-type scope.',
+      to: '/delegations',
+      icon: UserCheck,
+      show: hasPermission(PERMISSIONS.DELEGATION_MANAGE),
+    },
+    {
+      title: 'Approval Workflows',
+      description: 'Configure sequential, parallel, and conditional routing with SLA escalations.',
+      to: '/admin/workflows',
+      icon: GitBranch,
+      show: hasPermission(PERMISSIONS.POLICY_MANAGE),
+    },
+    {
+      title: 'Leave Types',
+      description: 'Configure dynamic leave types, categories, pay rules, and attachments.',
+      to: '/admin/leave-types',
+      icon: Tags,
+      show: hasPermission(PERMISSIONS.LEAVE_TYPE_MANAGE),
+    },
+    {
+      title: 'Leave Policies',
+      description: 'Manage versioned policies, accrual, proration, sandwich, and carry-forward rules.',
+      to: '/admin/policies',
+      icon: FileText,
+      show: hasPermission(PERMISSIONS.POLICY_MANAGE),
+    },
+    {
+      title: 'Calendars & Shifts',
+      description: 'Configure work schedules, rotating shifts, and CSV-imported holiday calendars.',
+      to: '/admin/calendars',
+      icon: CalendarDays,
+      show: hasPermission(PERMISSIONS.CALENDAR_MANAGE),
+    },
     {
       title: 'Employee Directory',
       description: 'Browse, search, and manage employees within your authorized scope.',
@@ -52,7 +151,7 @@ export function OverviewPage() {
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div>
             <div className="flex items-center gap-2">
-              <Badge tone="emerald">Phase 1 Foundation Active</Badge>
+              <Badge tone="emerald">Phase 4 Approval Engine Active</Badge>
               <Badge tone="slate">{user?.organization.code}</Badge>
             </div>
             <h2 className="mt-3 text-xl font-semibold text-slate-900">

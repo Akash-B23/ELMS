@@ -1,5 +1,6 @@
 import type { NextFunction, Request, Response } from 'express';
 import { Prisma } from '@prisma/client';
+import multer from 'multer';
 import { ZodError } from 'zod';
 import { ERROR_CODES } from '@elms/shared';
 import { AppError } from '../utils/errors.js';
@@ -58,6 +59,18 @@ export function errorHandler(err: unknown, req: Request, res: Response, _next: N
       });
       return;
     }
+  }
+
+  if (err instanceof multer.MulterError) {
+    res.status(400).json({
+      success: false,
+      error: {
+        code: ERROR_CODES.VALIDATION_ERROR,
+        message: err.code === 'LIMIT_FILE_SIZE' ? 'Attachment exceeds maximum allowed size (5 MB)' : err.message,
+        requestId,
+      },
+    });
+    return;
   }
 
   logger.error({ err, requestId }, 'Unhandled error');

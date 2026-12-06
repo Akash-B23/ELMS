@@ -2,16 +2,25 @@ import React, { useState } from 'react';
 import { Link, NavLink, Outlet, useLocation } from 'react-router-dom';
 import {
   Building2,
+  CalendarDays,
+  CalendarPlus,
+  CheckSquare,
   ChevronLeft,
   ChevronRight,
+  ClipboardList,
   FileSearch,
+  FileText,
+  GitBranch,
   LayoutDashboard,
   LogOut,
   Menu,
   Settings,
   ShieldCheck,
+  Tags,
+  UserCheck,
   UserCircle,
   Users,
+  Wallet,
   X,
 } from 'lucide-react';
 import { clsx } from 'clsx';
@@ -28,7 +37,19 @@ interface NavItem {
 
 const NAV_ITEMS: NavItem[] = [
   { to: '/', label: 'Overview', icon: LayoutDashboard },
+  { to: '/leaves/apply', label: 'Apply Leave', icon: CalendarPlus, permission: PERMISSIONS.LEAVE_APPLY },
+  { to: '/leaves', label: 'My Leave', icon: ClipboardList, permission: PERMISSIONS.LEAVE_READ },
+  { to: '/balances', label: 'Leave Balances', icon: Wallet, permission: PERMISSIONS.BALANCE_READ },
+  { to: '/holidays', label: 'Holiday Calendar', icon: CalendarDays },
+  { to: '/team', label: 'Team Overview', icon: Users, permission: PERMISSIONS.LEAVE_APPROVE },
+  { to: '/approvals', label: 'Pending Approvals', icon: CheckSquare, permission: PERMISSIONS.LEAVE_APPROVE },
+  { to: '/team-calendar', label: 'Team Calendar', icon: CalendarDays, permission: PERMISSIONS.LEAVE_READ },
+  { to: '/delegations', label: 'Delegations', icon: UserCheck, permission: PERMISSIONS.DELEGATION_MANAGE },
   { to: '/employees', label: 'Employees', icon: Users, permission: PERMISSIONS.EMPLOYEE_READ },
+  { to: '/admin/leave-types', label: 'Leave Types', icon: Tags, permission: PERMISSIONS.LEAVE_TYPE_MANAGE },
+  { to: '/admin/policies', label: 'Leave Policies', icon: FileText, permission: PERMISSIONS.POLICY_MANAGE },
+  { to: '/admin/workflows', label: 'Approval Workflows', icon: GitBranch, permission: PERMISSIONS.POLICY_MANAGE },
+  { to: '/admin/calendars', label: 'Calendars & Shifts', icon: CalendarDays, permission: PERMISSIONS.CALENDAR_MANAGE },
   { to: '/admin/structure', label: 'Org Structure', icon: Building2, permission: PERMISSIONS.SETTINGS_MANAGE },
   { to: '/admin/roles', label: 'Roles & RBAC', icon: ShieldCheck, permission: PERMISSIONS.ROLE_MANAGE },
   { to: '/admin/settings', label: 'Settings', icon: Settings, permission: PERMISSIONS.SETTINGS_MANAGE },
@@ -165,6 +186,15 @@ export function AppShell() {
           </div>
 
           <div className="flex items-center gap-3">
+            {hasPermission(PERMISSIONS.LEAVE_APPLY) && (
+              <Link
+                to="/leaves/apply"
+                className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-indigo-700"
+              >
+                <CalendarPlus className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">Apply Leave</span>
+              </Link>
+            )}
             <div className="hidden sm:flex items-center gap-1.5">
               {user?.roles.map((r) => (
                 <Badge key={r.id} tone="indigo">

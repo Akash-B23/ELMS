@@ -1,7 +1,25 @@
 import 'dotenv/config';
-import { PrismaClient, DataScope, EmploymentStatus, AccountStatus, RelationshipType } from '@prisma/client';
+import {
+  PrismaClient,
+  DataScope,
+  EmploymentStatus,
+  AccountStatus,
+  RelationshipType,
+  ScheduleType,
+  HolidayType,
+  PolicyVersionStatus,
+  AccrualFrequency,
+  ProrationMethod,
+  RoundingMode,
+  ConsumptionPriority,
+  LedgerTxType,
+  ApprovalMode,
+  ApproverType,
+} from '@prisma/client';
 import * as argon2 from 'argon2';
 import { PERMISSIONS, SYSTEM_ROLES } from '@elms/shared';
+import { DEFAULT_LEAVE_TYPES } from '../src/modules/leave-types/leave-types.defaults.js';
+import { postLedgerTransaction } from '../src/engines/balance-ledger/ledger.service.js';
 
 const prisma = new PrismaClient();
 
@@ -371,6 +389,399 @@ async function main() {
         },
       });
     }
+  }
+
+  // 7. Phase 2 Seed: Working Calendars, Holiday Calendar, 17 Default Leave Types, Standard Policy
+  const monFriCal = await prisma.workingCalendar.upsert({
+    where: { organizationId_code: { organizationId: org.id, code: 'STD-MON-FRI' } },
+    update: {},
+    create: {
+      organizationId: org.id,
+      code: 'STD-MON-FRI',
+      name: 'Standard Monday–Friday (9–6)',
+      scheduleType: ScheduleType.MON_FRI,
+      hoursPerDay: 8.0,
+      cycleLengthDays: 7,
+      isDefault: true,
+      days: {
+        create: [
+          { dayIndex: 0, isWorking: false, breakMinutes: 0 },
+          { dayIndex: 1, isWorking: true, startTime: '09:00', endTime: '18:00', breakMinutes: 60 },
+          { dayIndex: 2, isWorking: true, startTime: '09:00', endTime: '18:00', breakMinutes: 60 },
+          { dayIndex: 3, isWorking: true, startTime: '09:00', endTime: '18:00', breakMinutes: 60 },
+          { dayIndex: 4, isWorking: true, startTime: '09:00', endTime: '18:00', breakMinutes: 60 },
+          { dayIndex: 5, isWorking: true, startTime: '09:00', endTime: '18:00', breakMinutes: 60 },
+          { dayIndex: 6, isWorking: false, breakMinutes: 0 },
+        ],
+      },
+    },
+  });
+
+  await prisma.workingCalendar.upsert({
+    where: { organizationId_code: { organizationId: org.id, code: 'ALT-MON-SAT' } },
+    update: {},
+    create: {
+      organizationId: org.id,
+      code: 'ALT-MON-SAT',
+      name: 'Monday–Saturday Operations',
+      scheduleType: ScheduleType.MON_SAT,
+      hoursPerDay: 8.0,
+      cycleLengthDays: 7,
+      isDefault: false,
+      days: {
+        create: [
+          { dayIndex: 0, isWorking: false, breakMinutes: 0 },
+          { dayIndex: 1, isWorking: true, startTime: '09:00', endTime: '18:00', breakMinutes: 60 },
+          { dayIndex: 2, isWorking: true, startTime: '09:00', endTime: '18:00', breakMinutes: 60 },
+          { dayIndex: 3, isWorking: true, startTime: '09:00', endTime: '18:00', breakMinutes: 60 },
+          { dayIndex: 4, isWorking: true, startTime: '09:00', endTime: '18:00', breakMinutes: 60 },
+          { dayIndex: 5, isWorking: true, startTime: '09:00', endTime: '18:00', breakMinutes: 60 },
+          { dayIndex: 6, isWorking: true, startTime: '09:00', endTime: '13:00', breakMinutes: 0, isHalfDay: true },
+        ],
+      },
+    },
+  });
+
+  const usHolidayCal = await prisma.holidayCalendar.upsert({
+    where: { organizationId_code_year: { organizationId: org.id, code: 'US-2026', year: 2026 } },
+    update: {},
+    create: {
+      organizationId: org.id,
+      code: 'US-2026',
+      name: 'US Public Holidays 2026',
+      year: 2026,
+      locationId: hq.id,
+      isDefault: true,
+    },
+  });
+
+  const sampleHolidays = [
+    { name: "New Year's Day", date: '2026-01-01', holidayType: HolidayType.PUBLIC },
+    { name: 'Memorial Day', date: '2026-05-25', holidayType: HolidayType.PUBLIC },
+    { name: 'Independence Day (Observed)', date: '2026-07-03', holidayType: HolidayType.PUBLIC },
+    { name: 'Labor Day', date: '2026-09-07', holidayType: HolidayType.PUBLIC },
+    { name: 'Thanksgiving Day', date: '2026-11-26', holidayType: HolidayType.PUBLIC },
+    { name: 'Christmas Day', date: '2026-12-25', holidayType: HolidayType.PUBLIC },
+  ];
+  for (const h of sampleHolidays) {
+    const hDate = new Date(`${h.date}T00:00:00.000Z`);
+    await prisma.holiday.upsert({
+      where: {
+        holidayCalendarId_date_name: {
+          holidayCalendarId: usHolidayCal.id,
+          date: hDate,
+          name: h.name,
+        },
+      },
+      update: {},
+      create: {
+        organizationId: org.id,
+        holidayCalendarId: usHolidayCal.id,
+        name: h.name,
+        date: hDate,
+        holidayType: h.holidayType,
+      },
+    });
+  }
+
+  const leaveTypeMap = new Map<string, string>();
+  for (const tpl of DEFAULT_LEAVE_TYPES) {
+    const lt = await prisma.leaveType.upsert({
+      where: { organizationId_code: { organizationId: org.id, code: tpl.code } },
+      update: {},
+      create: {
+        organizationId: org.id,
+        ...tpl,
+        effectiveFrom: new Date('2026-01-01'),
+      },
+    });
+    leaveTypeMap.set(tpl.code, lt.id);
+  }
+
+  const stdPolicy = await prisma.leavePolicy.upsert({
+    where: { organizationId_code: { organizationId: org.id, code: 'STANDARD' } },
+    update: {},
+    create: {
+      organizationId: org.id,
+      code: 'STANDARD',
+      name: 'Standard Global Employee Policy',
+      description: 'Default policy for full-time permanent and probationary staff',
+    },
+  });
+
+  const existingV1 = await prisma.leavePolicyVersion.findUnique({
+    where: { policyId_versionNumber: { policyId: stdPolicy.id, versionNumber: 1 } },
+  });
+  if (!existingV1) {
+    const v1 = await prisma.leavePolicyVersion.create({
+      data: {
+        organizationId: org.id,
+        policyId: stdPolicy.id,
+        versionNumber: 1,
+        effectiveFrom: new Date('2026-01-01'),
+        leaveYearType: 'CALENDAR',
+        leaveYearStartMonth: 1,
+        pendingStrategy: 'RESERVE_ON_SUBMIT',
+        status: PolicyVersionStatus.ACTIVE,
+      },
+    });
+
+    const stdConfigs = [
+      {
+        code: 'ANNUAL',
+        annualEntitlement: 20,
+        minDuration: 0.5,
+        advanceNoticeDays: 3,
+        probationEligible: false,
+        frequency: AccrualFrequency.MONTHLY,
+        proration: ProrationMethod.DAILY_PRO_RATA,
+        cfEnabled: true,
+        cfMax: 5,
+        encEnabled: true,
+        encMax: 5,
+      },
+      {
+        code: 'CASUAL',
+        annualEntitlement: 8,
+        minDuration: 0.5,
+        advanceNoticeDays: 0,
+        probationEligible: true,
+        frequency: AccrualFrequency.FRONT_LOADED,
+        proration: ProrationMethod.MONTHLY_CUTOFF,
+        cfEnabled: false,
+        cfMax: 0,
+        encEnabled: false,
+        encMax: 0,
+      },
+      {
+        code: 'SICK',
+        annualEntitlement: 10,
+        minDuration: 0.5,
+        advanceNoticeDays: 0,
+        probationEligible: true,
+        frequency: AccrualFrequency.FRONT_LOADED,
+        proration: ProrationMethod.DAILY_PRO_RATA,
+        cfEnabled: false,
+        cfMax: 0,
+        encEnabled: false,
+        encMax: 0,
+      },
+      {
+        code: 'UNPAID',
+        annualEntitlement: 0,
+        minDuration: 0.5,
+        advanceNoticeDays: 0,
+        probationEligible: true,
+        frequency: AccrualFrequency.FRONT_LOADED,
+        proration: ProrationMethod.NONE,
+        cfEnabled: false,
+        cfMax: 0,
+        encEnabled: false,
+        encMax: 0,
+      },
+      {
+        code: 'WFH',
+        annualEntitlement: 24,
+        minDuration: 0.5,
+        advanceNoticeDays: 0,
+        probationEligible: true,
+        frequency: AccrualFrequency.MONTHLY,
+        proration: ProrationMethod.NONE,
+        cfEnabled: false,
+        cfMax: 0,
+        encEnabled: false,
+        encMax: 0,
+      },
+    ];
+
+    for (const cfg of stdConfigs) {
+      const ltId = leaveTypeMap.get(cfg.code);
+      if (!ltId) continue;
+      const plt = await prisma.leavePolicyLeaveType.create({
+        data: {
+          policyVersionId: v1.id,
+          leaveTypeId: ltId,
+          annualEntitlement: cfg.annualEntitlement,
+          minDuration: cfg.minDuration,
+          advanceNoticeDays: cfg.advanceNoticeDays,
+          probationEligible: cfg.probationEligible,
+          maxNegativeBalance: cfg.code === 'UNPAID' ? 30 : 0,
+          backdateLimitDays: 30,
+          sandwichRuleJson: { mode: 'DISABLED' },
+        },
+      });
+      await prisma.leaveAccrualRule.create({
+        data: {
+          policyLeaveTypeId: plt.id,
+          frequency: cfg.frequency,
+          accrualDay: 1,
+          prorationMethod: cfg.proration,
+          joiningCutoffDay: 15,
+          roundingMode: RoundingMode.NEAREST_HALF,
+        },
+      });
+      await prisma.leaveCarryForwardRule.create({
+        data: {
+          policyLeaveTypeId: plt.id,
+          enabled: cfg.cfEnabled,
+          maxCarryForwardDays: cfg.cfMax,
+          expiryMonths: cfg.cfEnabled ? 3 : null,
+          consumptionPriority: ConsumptionPriority.CARRY_FORWARD_FIRST,
+        },
+      });
+      await prisma.leaveEncashmentRule.create({
+        data: {
+          policyLeaveTypeId: plt.id,
+          enabled: cfg.encEnabled,
+          minBalanceToRetain: 5,
+          maxEncashmentDays: cfg.encMax,
+          requiresHrApproval: true,
+        },
+      });
+    }
+  }
+
+  // Assign default calendars & policy to seeded employees missing them
+  for (const [, profileId] of profileByCode) {
+    await prisma.employeeProfile.updateMany({
+      where: { id: profileId, workScheduleId: null },
+      data: { workScheduleId: monFriCal.id },
+    });
+    await prisma.employeeProfile.updateMany({
+      where: { id: profileId, holidayCalendarId: null },
+      data: { holidayCalendarId: usHolidayCal.id },
+    });
+    const existingAssign = await prisma.employeeLeavePolicy.findFirst({
+      where: { organizationId: org.id, employeeId: profileId, effectiveTo: null },
+    });
+    if (!existingAssign) {
+      await prisma.employeeLeavePolicy.create({
+        data: {
+          organizationId: org.id,
+          employeeId: profileId,
+          policyId: stdPolicy.id,
+          effectiveFrom: new Date('2026-01-01'),
+        },
+      });
+      await prisma.employeeProfile.update({
+        where: { id: profileId },
+        data: { leavePolicyId: stdPolicy.id },
+      });
+    }
+  }
+
+  // 8. Phase 3 Seed: Opening leave balances in append-only ledger for 2026
+  const seededProfiles = await prisma.employeeProfile.findMany({
+    where: { organizationId: org.id, deletedAt: null },
+    select: { id: true, employeeId: true, employmentStatus: true },
+  });
+
+  const openingGrants: Array<{ code: string; days: number; allowProbation: boolean }> = [
+    { code: 'ANNUAL', days: 20, allowProbation: false },
+    { code: 'CASUAL', days: 8, allowProbation: true },
+    { code: 'SICK', days: 10, allowProbation: true },
+    { code: 'WFH', days: 24, allowProbation: true },
+    { code: 'UNPAID', days: 0, allowProbation: true },
+  ];
+
+  await prisma.$transaction(async (tx) => {
+    for (const emp of seededProfiles) {
+      for (const grant of openingGrants) {
+        if (emp.employmentStatus === EmploymentStatus.PROBATION && !grant.allowProbation) continue;
+        const ltId = leaveTypeMap.get(grant.code);
+        if (!ltId) continue;
+
+        await postLedgerTransaction(tx, {
+          organizationId: org.id,
+          employeeId: emp.id,
+          leaveTypeId: ltId,
+          leaveYear: 2026,
+          txType: LedgerTxType.OPENING,
+          amount: grant.days,
+          periodKey: 'OPENING-2026',
+          idempotencyKey: `seed:opening:${org.id}:${emp.id}:${ltId}:2026`,
+          reason: 'Initial 2026 annual leave balance opening entry',
+          actorId: null,
+        });
+      }
+    }
+  });
+
+  // 9. Phase 4 Seed: Department Heads & Default Approval Workflows
+  const engDeptId = deptMap.get('ENG');
+  const hrDeptId = deptMap.get('HR');
+  const priyaId = profileByCode.get('EMP-0002');
+  if (engDeptId && marcusId) {
+    await prisma.department.update({ where: { id: engDeptId }, data: { headEmployeeId: marcusId } });
+  }
+  if (hrDeptId && priyaId) {
+    await prisma.department.update({ where: { id: hrDeptId }, data: { headEmployeeId: priyaId } });
+  }
+
+  const existingDefaultWf = await prisma.approvalWorkflow.findUnique({
+    where: { organizationId_code: { organizationId: org.id, code: 'STD-MGR-48H' } },
+  });
+  if (!existingDefaultWf) {
+    await prisma.approvalWorkflow.create({
+      data: {
+        organizationId: org.id,
+        code: 'STD-MGR-48H',
+        name: 'Standard Manager Approval (48h SLA)',
+        description: 'Single-step reporting manager approval with 48-hour SLA escalation to HR Admin',
+        isDefault: true,
+        isActive: true,
+        routingRulesJson: { priority: 1 },
+        steps: {
+          create: [
+            {
+              stepOrder: 1,
+              mode: ApprovalMode.SEQUENTIAL,
+              approverType: ApproverType.REPORTING_MANAGER,
+              slaHours: 48,
+              escalationTargetType: ApproverType.HR_ADMIN,
+              allowAutoApproveOnTimeout: false,
+            },
+          ],
+        },
+      },
+    });
+  }
+
+  const existingExtendedWf = await prisma.approvalWorkflow.findUnique({
+    where: { organizationId_code: { organizationId: org.id, code: 'EXT-TWO-LEVEL' } },
+  });
+  if (!existingExtendedWf) {
+    await prisma.approvalWorkflow.create({
+      data: {
+        organizationId: org.id,
+        code: 'EXT-TWO-LEVEL',
+        name: 'Extended Leave Two-Level Approval (5+ Days)',
+        description: 'Sequential Reporting Manager followed by HR Admin review for requests of 5 or more days',
+        isDefault: false,
+        isActive: true,
+        routingRulesJson: { minDays: 5, priority: 20 },
+        steps: {
+          create: [
+            {
+              stepOrder: 1,
+              mode: ApprovalMode.SEQUENTIAL,
+              approverType: ApproverType.REPORTING_MANAGER,
+              slaHours: 48,
+              escalationTargetType: ApproverType.DEPARTMENT_HEAD,
+              allowAutoApproveOnTimeout: false,
+            },
+            {
+              stepOrder: 2,
+              mode: ApprovalMode.SEQUENTIAL,
+              approverType: ApproverType.HR_ADMIN,
+              slaHours: 48,
+              escalationTargetType: ApproverType.HR_ADMIN,
+              allowAutoApproveOnTimeout: false,
+            },
+          ],
+        },
+      },
+    });
   }
 
   console.log('Seed completed for organization:', org.name);

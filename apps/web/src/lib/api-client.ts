@@ -97,3 +97,71 @@ export async function apiFetch<T>(
 
   return json;
 }
+
+export async function apiUpload<T>(path: string, formData: FormData): Promise<ApiSuccessResponse<T>> {
+  const execute = (token: string | null) =>
+    fetch(`${API_BASE}${path}`, {
+      method: 'POST',
+      credentials: 'include',
+      headers: {
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      },
+      body: formData,
+    });
+
+  let response = await execute(accessTokenRef);
+  if (response.status === 401) {
+    const refreshed = await attemptTokenRefresh();
+    if (refreshed) {
+      response = await execute(refreshed);
+    } else {
+      accessTokenRef = null;
+      onUnauthorizedCallback?.();
+    }
+  }
+
+  const json = (await response.json().catch(() => null)) as ApiSuccessResponse<T> | ApiErrorResponse | null;
+  if (!response.ok || !json || !json.success) {
+    const errPayload = json && !json.success ? json.error : null;
+    throw new ApiClientError(
+      response.status,
+      errPayload?.code ?? 'HTTP_ERROR',
+      errPayload?.message ?? `Upload failed with status ${response.status}`,
+      errPayload?.details,
+    );
+  }
+  return json;
+}
+
+export async function apiDownloadFile(path: string, fallbackName: string): Promise<void> {
+  const execute = (token: string | null) =>
+    fetch(`${API_BASE}${path}`, {
+      method: 'GET',
+      credentials: 'include',
+      headers: {
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      },
+    });
+
+  let response = await execute(accessTokenRef);
+  if (response.status === 401) {
+    const refreshed = await attemptTokenRefresh();
+    if (refreshed) {
+      response = await execute(refreshed);
+    }
+  }
+
+  if (!response.ok) {
+    throw new ApiClientError(response.status, 'DOWNLOAD_ERROR', 'Failed to download attachment');
+  }
+
+  const blob = await response.blob();
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = fallbackName;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
+}

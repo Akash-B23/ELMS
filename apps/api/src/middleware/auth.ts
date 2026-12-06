@@ -155,3 +155,20 @@ export function requirePermission(permission: PermissionCode | string) {
     next();
   };
 }
+
+export function requireAnyPermission(...permissions: Array<PermissionCode | string>) {
+  return (req: Request, _res: Response, next: NextFunction): void => {
+    if (!req.auth) {
+      throw new UnauthorizedError();
+    }
+    for (const permission of permissions) {
+      const scope = req.auth.permissions[permission];
+      if (scope) {
+        req.requiredScope = scope;
+        next();
+        return;
+      }
+    }
+    throw new ForbiddenError(`Missing required permission: ${permissions.join(' or ')}`);
+  };
+}

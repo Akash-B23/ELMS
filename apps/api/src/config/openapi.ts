@@ -45,5 +45,76 @@ export const openApiSpec = {
     '/audit-logs': {
       get: { summary: 'Query immutable audit logs', responses: { '200': { description: 'Audit logs' } } },
     },
+    '/admin/leave-types': {
+      get: { summary: 'List leave types', responses: { '200': { description: 'Leave types' } } },
+      post: { summary: 'Create leave type', responses: { '201': { description: 'Created' } } },
+    },
+    '/admin/working-calendars': {
+      get: { summary: 'List working calendars', responses: { '200': { description: 'Working calendars' } } },
+      post: { summary: 'Create working calendar', responses: { '201': { description: 'Created' } } },
+    },
+    '/admin/holiday-calendars': {
+      get: { summary: 'List holiday calendars', responses: { '200': { description: 'Holiday calendars' } } },
+      post: { summary: 'Create holiday calendar', responses: { '201': { description: 'Created' } } },
+    },
+    '/admin/leave-policies': {
+      get: { summary: 'List leave policies', responses: { '200': { description: 'Leave policies' } } },
+      post: { summary: 'Create leave policy', responses: { '201': { description: 'Created' } } },
+    },
+    '/leaves/calculate-preview': {
+      post: { summary: 'Preview leave calculation breakdown and projected balance', responses: { '200': { description: 'Calculation breakdown' } } },
+    },
+    '/leaves': {
+      get: { summary: 'List leave applications within RBAC scope', responses: { '200': { description: 'Leave applications' } } },
+      post: { summary: 'Create draft or submit leave application (Idempotency-Key required)', responses: { '201': { description: 'Leave application created' } } },
+    },
+    '/leaves/{id}': {
+      get: { summary: 'Get leave application detail and day breakdown', responses: { '200': { description: 'Leave detail' } } },
+      patch: { summary: 'Update draft leave application', responses: { '200': { description: 'Draft updated' } } },
+    },
+    '/leaves/{id}/submit': {
+      post: { summary: 'Submit draft leave application (Idempotency-Key required)', responses: { '200': { description: 'Submitted' } } },
+    },
+    '/leaves/{id}/attachments': {
+      post: { summary: 'Upload private supporting attachment', responses: { '201': { description: 'Uploaded' } } },
+    },
+    '/balances/me': {
+      get: { summary: 'Get authenticated employee leave balances', responses: { '200': { description: 'Balances' } } },
+    },
+    '/balances/ledger': {
+      get: { summary: 'Paginated append-only balance ledger transactions', responses: { '200': { description: 'Ledger transactions' } } },
+    },
+    '/balances/jobs/accrual': {
+      post: { summary: 'Trigger idempotent accrual job run', responses: { '200': { description: 'Job summary' } } },
+    },
+    '/admin/workflows': {
+      get: { summary: 'List approval workflows', responses: { '200': { description: 'Workflows' } } },
+      post: { summary: 'Create approval workflow', responses: { '201': { description: 'Created' } } },
+    },
+    '/approvals/pending': {
+      get: { summary: 'List pending approval assignments', responses: { '200': { description: 'Pending approvals' } } },
+    },
+    '/approvals/{assignmentId}/approve': {
+      post: { summary: 'Approve assignment atomically (Idempotency-Key required)', responses: { '200': { description: 'Approved' } } },
+    },
+    '/approvals/{assignmentId}/reject': {
+      post: { summary: 'Reject assignment with reason (Idempotency-Key required)', responses: { '200': { description: 'Rejected' } } },
+    },
+    '/approvals/{assignmentId}/request-info': {
+      post: { summary: 'Request information from applicant', responses: { '200': { description: 'Info requested' } } },
+    },
+    '/approvals/{assignmentId}/reassign': {
+      post: { summary: 'HR/Admin reassign pending approval', responses: { '200': { description: 'Reassigned' } } },
+    },
+    '/approvals/delegations': {
+      get: { summary: 'List approval delegations', responses: { '200': { description: 'Delegations' } } },
+      post: { summary: 'Create approval delegation', responses: { '201': { description: 'Created' } } },
+    },
+    '/approvals/team-overview': {
+      get: { summary: 'Manager team overview and balances', responses: { '200': { description: 'Team overview' } } },
+    },
+    '/calendars/team': {
+      get: { summary: 'Permission-scoped team leave calendar', responses: { '200': { description: 'Team calendar' } } },
+    },
   },
 };

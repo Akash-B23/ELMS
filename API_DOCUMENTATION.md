@@ -64,10 +64,12 @@ All endpoints are served under `/api/v1`, validated with Zod, documented with Op
 - `POST /employees/:id/rehire` — Create new employment record without overwriting prior history
 - `GET /employees/:id/history`, `GET /employees/:id/balances`
 
-### Leave Types, Policies & Calendars (`/api/v1/admin/*`)
-- `CRUD /admin/leave-types`, `PATCH /admin/leave-types/:id/status`
-- `CRUD /admin/leave-policies`, `POST /admin/leave-policies/:id/versions`, `POST /admin/leave-policies/:id/assign`
-- `CRUD /admin/working-calendars`, `CRUD /admin/holiday-calendars`, `POST /admin/holiday-calendars/:id/import`
+### Leave Types, Policies & Calendars (`/api/v1/admin/*`, `/api/v1/leave-types`, `/api/v1/calendars`)
+- `GET /leave-types` (active org leave types), `GET/POST/PATCH /admin/leave-types`, `PATCH /admin/leave-types/:id/status`, `POST /admin/leave-types/seed-defaults`
+- `GET/POST/PATCH /admin/leave-policies`, `GET /admin/leave-policies/:id`, `POST /admin/leave-policies/:id/versions`, `PUT /admin/leave-policies/:id/versions/:versionId` (DRAFT only), `POST /admin/leave-policies/:id/versions/:versionId/activate`, `POST /admin/leave-policies/:id/assign`, `GET /admin/leave-policies/:id/resolve`
+- `GET/POST/PATCH /admin/working-calendars`, `POST /admin/working-calendars/:id/assign`
+- `GET/POST/PATCH /admin/holiday-calendars`, `POST /admin/holiday-calendars/:id/holidays`, `DELETE /admin/holiday-calendars/:id/holidays/:holidayId`, `POST /admin/holiday-calendars/:id/import`, `POST /admin/holiday-calendars/:id/assign`
+- `GET /calendars/holidays` (employee-visible holiday calendar)
 
 ### Leave Applications & Calculation (`/api/v1/leaves`)
 - `POST /leaves/calculate-preview` — Transparent day-by-day, sandwich, holiday & projected balance breakdown (read-only)
@@ -80,15 +82,21 @@ All endpoints are served under `/api/v1`, validated with Zod, documented with Op
 - `POST /leaves/:id/cancel` — Cancel approved future/ongoing leave (or open cancellation request)
 - `POST /leaves/:id/modify` — Submit modification request on approved leave
 - `GET /leaves/:id/history`
+- `POST /leaves/:id/comments` — Add comment or reply to info request
 - `POST /leaves/:id/attachments` & `GET /leaves/:id/attachments/:attachmentId/download` (short-lived authorized stream/URL)
 
-### Approvals & Delegations (`/api/v1/approvals`)
+### Approvals, Workflows & Delegations (`/api/v1/admin/workflows`, `/api/v1/approvals`)
+- `GET/POST /admin/workflows`, `GET/PATCH /admin/workflows/:id`, `PATCH /admin/workflows/:id/status` — Configure single, sequential, parallel, and conditional workflows with SLA rules
 - `GET /approvals/pending` — Pending assignments for actor (including active delegations)
-- `POST /approvals/:assignmentId/approve`
-- `POST /approvals/:assignmentId/reject` (reason required)
-- `POST /approvals/:assignmentId/request-info`
+- `GET /approvals/history` — Action history for actor or org-wide (when authorized)
+- `GET /approvals/team-overview` — Manager team summary, on-leave today, upcoming absences & balances
+- `GET /approvals/approvers` — Active organization approver directory
+- `POST /approvals/:assignmentId/approve` (`Idempotency-Key` required)
+- `POST /approvals/:assignmentId/reject` (reason + `Idempotency-Key` required)
+- `POST /approvals/:assignmentId/request-info` (comment + `Idempotency-Key` required)
 - `POST /approvals/:assignmentId/reassign` (HR/Admin controlled reassignment)
-- `CRUD /approvals/delegations`
+- `POST /approvals/jobs/escalate` — Run overdue SLA escalation check (non-auto-approve default)
+- `GET/POST /approvals/delegations`, `PATCH/DELETE /approvals/delegations/:id`
 
 ### Balances & Adjustments (`/api/v1/balances`)
 - `GET /balances/me`, `GET /balances/employee/:employeeId`, `GET /balances/ledger`

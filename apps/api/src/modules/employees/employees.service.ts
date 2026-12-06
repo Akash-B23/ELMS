@@ -14,6 +14,7 @@ import { generateRandomToken, sha256 } from '../../utils/crypto.js';
 import { BusinessRuleError, ConflictError, ForbiddenError, NotFoundError } from '../../utils/errors.js';
 import { buildPaginationMeta } from '../../utils/response.js';
 import { recordAuditLog } from '../audit/audit.service.js';
+import { checkReportingCycle } from '../../engines/approval-workflow/resolver.js';
 import type { createEmployeeSchema, listEmployeesQuerySchema, updateEmployeeSchema } from './employees.schema.js';
 
 function buildScopeFilter(auth: AuthContext, scope: DataScope): Prisma.EmployeeProfileWhereInput {
@@ -109,6 +110,9 @@ export async function listEmployees(
         designation: { select: { id: true, name: true, code: true } },
         location: { select: { id: true, name: true, code: true, timezone: true } },
         employmentType: { select: { id: true, name: true, code: true } },
+        workingCalendar: { select: { id: true, name: true, code: true, scheduleType: true } },
+        holidayCalendar: { select: { id: true, name: true, code: true, year: true } },
+        leavePolicy: { select: { id: true, name: true, code: true } },
         managers: {
           where: { OR: [{ effectiveTo: null }, { effectiveTo: { gte: new Date() } }] },
           include: {
@@ -147,6 +151,9 @@ export async function getEmployeeDetail(auth: AuthContext, scope: DataScope, emp
       designation: true,
       location: true,
       employmentType: true,
+      workingCalendar: true,
+      holidayCalendar: true,
+      leavePolicy: true,
       managers: {
         where: { OR: [{ effectiveTo: null }, { effectiveTo: { gte: new Date() } }] },
         include: { manager: { select: { id: true, employeeId: true, legalName: true, officialEmail: true } } },
@@ -378,9 +385,11 @@ export async function updateEmployee(
         data: { effectiveTo: effDate },
       });
       if (reportingManagerId) {
-        if (reportingManagerId === existing.id) {
-          throw new BusinessRuleError('Employee cannot report to themselves');
-        }
+        await checkReportingCycle(tx, organizationId, existing.id, reportingManagerId);
+        const mgr = await tx.employeeProfile.findFirst({
+          where: { id: reportingManagerId, organizationId, deletedAt: null },
+        });
+        if (!mgr) throw new BusinessRuleError('Reporting manager not found in organization');
         await tx.reportingRelationship.create({
           data: {
             organizationId,
@@ -404,6 +413,11 @@ export async function updateEmployee(
         data: { effectiveTo: effDate },
       });
       if (secondaryManagerId) {
+        await checkReportingCycle(tx, organizationId, existing.id, secondaryManagerId);
+        const secMgr = await tx.employeeProfile.findFirst({
+          where: { id: secondaryManagerId, organizationId, deletedAt: null },
+        });
+        if (!secMgr) throw new BusinessRuleError('Secondary manager not found in organization');
         await tx.reportingRelationship.create({
           data: {
             organizationId,
