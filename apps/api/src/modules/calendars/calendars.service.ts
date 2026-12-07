@@ -541,3 +541,119 @@ export async function getTeamCalendar(
     })),
   };
 }
+
+export async function getPersonalCalendar(
+  auth: AuthContext,
+  query: z.infer<typeof teamCalendarQuerySchema>,
+) {
+  const fromDate = new Date(`${query.fromDate}T00:00:00.000Z`);
+  const toDate = new Date(`${query.toDate}T00:00:00.000Z`);
+  if (toDate < fromDate) {
+    throw new BusinessRuleError('toDate must be on or after fromDate');
+  }
+
+  if (!auth.employeeProfileId) {
+    return {
+      fromDate: query.fromDate,
+      toDate: query.toDate,
+      workingDaysOfWeek: [1, 2, 3, 4, 5],
+      events: [],
+      holidays: [],
+    };
+  }
+
+  const profile = await prisma.employeeProfile.findFirst({
+    where: { id: auth.employeeProfileId, organizationId: auth.organizationId, deletedAt: null },
+    select: {
+      id: true,
+      workScheduleId: true,
+      holidayCalendarId: true,
+      locationId: true,
+    },
+  });
+
+  let workingCalendar = profile?.workScheduleId
+    ? await prisma.workingCalendar.findFirst({
+        where: { id: profile.workScheduleId, organizationId: auth.organizationId, deletedAt: null },
+        include: { days: { orderBy: { dayIndex: 'asc' } } },
+      })
+    : null;
+
+  if (!workingCalendar) {
+    workingCalendar = await prisma.workingCalendar.findFirst({
+      where: { organizationId: auth.organizationId, isDefault: true, isActive: true, deletedAt: null },
+      include: { days: { orderBy: { dayIndex: 'asc' } } },
+    });
+  }
+
+  let holidayCalendarId = profile?.holidayCalendarId ?? null;
+  const year = fromDate.getUTCFullYear();
+  if (!holidayCalendarId && profile?.locationId) {
+    const locCal = await prisma.holidayCalendar.findFirst({
+      where: { organizationId: auth.organizationId, locationId: profile.locationId, year, isActive: true, deletedAt: null },
+      select: { id: true },
+    });
+    holidayCalendarId = locCal?.id ?? null;
+  }
+  if (!holidayCalendarId) {
+    const defCal = await prisma.holidayCalendar.findFirst({
+      where: { organizationId: auth.organizationId, year, isDefault: true, isActive: true, deletedAt: null },
+      select: { id: true },
+    });
+    holidayCalendarId = defCal?.id ?? null;
+  }
+
+  const [leaves, holidays] = await Promise.all([
+    prisma.leaveApplication.findMany({
+      where: {
+        organizationId: auth.organizationId,
+        employeeId: auth.employeeProfileId,
+        status: {
+          notIn: [LeaveApplicationStatus.DRAFT, LeaveApplicationStatus.WITHDRAWN, LeaveApplicationStatus.EXPIRED],
+        },
+        startDate: { lte: toDate },
+        endDate: { gte: fromDate },
+      },
+      include: {
+        leaveType: { select: { id: true, code: true, name: true, displayColor: true, category: true } },
+      },
+      orderBy: { startDate: 'asc' },
+    }),
+    prisma.holiday.findMany({
+      where: {
+        organizationId: auth.organizationId,
+        ...(holidayCalendarId ? { holidayCalendarId } : {}),
+        date: { gte: fromDate, lte: toDate },
+        holidayCalendar: { isActive: true, deletedAt: null },
+      },
+      orderBy: { date: 'asc' },
+      select: { id: true, name: true, date: true, holidayType: true, isHalfDay: true },
+    }),
+  ]);
+
+  const workingDaysOfWeek = workingCalendar
+    ? workingCalendar.days.filter((d) => d.isWorking).map((d) => d.dayIndex)
+    : [1, 2, 3, 4, 5];
+
+  return {
+    fromDate: query.fromDate,
+    toDate: query.toDate,
+    workingDaysOfWeek,
+    events: leaves.map((l) => ({
+      id: l.id,
+      referenceNumber: l.referenceNumber,
+      startDate: dateToIsoUtc(l.startDate),
+      endDate: dateToIsoUtc(l.endDate),
+      startHalf: l.startHalf,
+      endHalf: l.endHalf,
+      deductibleUnits: Number(l.deductibleUnits),
+      status: l.status,
+      reason: l.reason,
+      leaveType: l.leaveType,
+    })),
+    holidays: holidays.map((h) => ({
+      ...h,
+      date: dateToIsoUtc(h.date),
+    })),
+  };
+}

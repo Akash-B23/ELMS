@@ -20,6 +20,16 @@ const envSchema = z.object({
   PASSWORD_HASH_ALGO: z.enum(['argon2id', 'bcrypt']).default('argon2id'),
   STORAGE_DRIVER: z.enum(['local', 's3']).default('local'),
   LOCAL_UPLOAD_DIR: z.string().default('./uploads'),
+  SMTP_HOST: z.string().default('localhost'),
+  SMTP_PORT: z.coerce.number().int().min(1).max(65535).default(1025),
+  SMTP_SECURE: z
+    .string()
+    .transform((v) => v === 'true')
+    .default('false'),
+  SMTP_USER: z.string().optional().default(''),
+  SMTP_PASS: z.string().optional().default(''),
+  SMTP_FROM_NAME: z.string().default('ELMS Notifications'),
+  SMTP_FROM_EMAIL: z.string().email().default('noreply@elms.local'),
   MULTI_ORG_ENABLED: z
     .string()
     .transform((v) => v === 'true')

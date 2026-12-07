@@ -22,6 +22,8 @@ import { CalendarsPage } from './features/admin/CalendarsPage';
 import { PoliciesPage } from './features/admin/PoliciesPage';
 import { WorkflowsPage } from './features/admin/WorkflowsPage';
 import { HolidayViewPage } from './features/calendars/HolidayViewPage';
+import { PersonalCalendarPage } from './features/calendars/PersonalCalendarPage';
+import { NotificationsPage } from './features/notifications/NotificationsPage';
 import { ApplyLeavePage } from './features/leaves/ApplyLeavePage';
 import { MyLeavesPage } from './features/leaves/MyLeavesPage';
 import { BalancesPage } from './features/leaves/BalancesPage';
@@ -100,6 +102,15 @@ export function App() {
                 }
               />
               <Route path="/holidays" element={<HolidayViewPage />} />
+              <Route path="/notifications" element={<NotificationsPage />} />
+              <Route
+                path="/my-calendar"
+                element={
+                  <ProtectedRoute permission={PERMISSIONS.LEAVE_READ}>
+                    <PersonalCalendarPage />
+                  </ProtectedRoute>
+                }
+              />
               <Route
                 path="/team"
                 element={

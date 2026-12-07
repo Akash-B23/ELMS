@@ -4,6 +4,7 @@ import { prisma } from '../../config/prisma.js';
 import { authenticate, requirePermission, resolveTenant } from '../../middleware/auth.js';
 import { validateRequest } from '../../middleware/validate.js';
 import { ForbiddenError, NotFoundError } from '../../utils/errors.js';
+import { encryptSecret } from '../../utils/crypto.js';
 import { sendSuccess } from '../../utils/response.js';
 import { recordAuditLog } from '../audit/audit.service.js';
 import {
@@ -102,6 +103,21 @@ organizationsRouter.post(
   },
 );
 
+function sanitizeSettings<T extends { smtpConfigJson?: unknown }>(settings: T): T {
+  if (!settings.smtpConfigJson || typeof settings.smtpConfigJson !== 'object') {
+    return settings;
+  }
+  const raw = settings.smtpConfigJson as Record<string, unknown>;
+  const { passEncrypted, pass, ...rest } = raw;
+  return {
+    ...settings,
+    smtpConfigJson: {
+      ...rest,
+      hasPassword: Boolean(passEncrypted || pass),
+    },
+  };
+}
+
 organizationsRouter.get(
   '/settings',
   requirePermission(PERMISSIONS.SETTINGS_MANAGE),
@@ -110,7 +126,7 @@ organizationsRouter.get(
       where: { organizationId: req.auth!.organizationId },
     });
     if (!settings) throw new NotFoundError('Organization settings not found');
-    sendSuccess(res, settings);
+    sendSuccess(res, sanitizeSettings(settings));
   },
 );
 
@@ -123,10 +139,28 @@ organizationsRouter.patch(
     const before = await prisma.organizationSettings.findUnique({ where: { organizationId } });
     if (!before) throw new NotFoundError('Organization settings not found');
 
+    const payload = { ...req.body };
+    if (payload.smtpConfigJson !== undefined) {
+      if (payload.smtpConfigJson === null) {
+        payload.smtpConfigJson = null;
+      } else {
+        const prevSmtp = (before.smtpConfigJson as Record<string, unknown> | null) ?? {};
+        const { pass, ...rest } = payload.smtpConfigJson;
+        payload.smtpConfigJson = {
+          ...rest,
+          passEncrypted: pass
+            ? encryptSecret(pass)
+            : typeof prevSmtp.passEncrypted === 'string'
+              ? prevSmtp.passEncrypted
+              : undefined,
+        };
+      }
+    }
+
     const updated = await prisma.$transaction(async (tx) => {
       const next = await tx.organizationSettings.update({
         where: { organizationId },
-        data: req.body,
+        data: payload,
       });
       await recordAuditLog(tx, {
         organizationId,
@@ -134,15 +168,15 @@ organizationsRouter.patch(
         action: 'ORG_SETTINGS_UPDATED',
         entityType: 'organization_settings',
         entityId: next.id,
-        oldValues: before,
-        newValues: next,
+        oldValues: sanitizeSettings(before),
+        newValues: sanitizeSettings(next),
         ipAddress: req.ip,
         userAgent: req.header('user-agent'),
         requestId: req.requestId,
       });
       return next;
     });
-    sendSuccess(res, updated);
+    sendSuccess(res, sanitizeSettings(updated));
   },
 );
 

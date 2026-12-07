@@ -26,6 +26,8 @@ import { adminWorkflowsRouter } from './modules/workflows/workflows.routes.js';
 import { leavesRouter } from './modules/leaves/leaves.routes.js';
 import { approvalsRouter } from './modules/approvals/approvals.routes.js';
 import { balancesRouter } from './modules/balances/balances.routes.js';
+import { notificationsRouter } from './modules/notifications/notifications.routes.js';
+import { dashboardRouter } from './modules/dashboard/dashboard.routes.js';
 
 export function createApp() {
   const app = express();
@@ -62,6 +64,8 @@ export function createApp() {
   app.use('/api/v1/leaves', leavesRouter);
   app.use('/api/v1/approvals', approvalsRouter);
   app.use('/api/v1/balances', balancesRouter);
+  app.use('/api/v1/notifications', notificationsRouter);
+  app.use('/api/v1/dashboard', dashboardRouter);
 
   app.use((req, res) => {
     res.status(404).json({

@@ -78,9 +78,9 @@ All endpoints are served under `/api/v1`, validated with Zod, documented with Op
 - `GET /leaves/:id` — Full detail, day breakdown, attachments, comments, approval timeline
 - `PATCH /leaves/:id` — Update draft
 - `POST /leaves/:id/submit` — Submit draft
-- `POST /leaves/:id/withdraw` — Withdraw pending request
-- `POST /leaves/:id/cancel` — Cancel approved future/ongoing leave (or open cancellation request)
-- `POST /leaves/:id/modify` — Submit modification request on approved leave
+- `POST /leaves/:id/withdraw` — Withdraw pending request & release reservation
+- `POST /leaves/:id/cancel` — Cancel approved future leave directly or route ongoing/past leave (`CANCELLATION_REQUESTED` / `CANCELLATION_PENDING_APPROVAL`) with ledger reversal
+- `POST /leaves/:id/modify` — Submit modification request on approved leave (`leave_modification_requests` preserving `original_snapshot_json`)
 - `GET /leaves/:id/history`
 - `POST /leaves/:id/comments` — Add comment or reply to info request
 - `POST /leaves/:id/attachments` & `GET /leaves/:id/attachments/:attachmentId/download` (short-lived authorized stream/URL)
@@ -96,6 +96,7 @@ All endpoints are served under `/api/v1`, validated with Zod, documented with Op
 - `POST /approvals/:assignmentId/request-info` (comment + `Idempotency-Key` required)
 - `POST /approvals/:assignmentId/reassign` (HR/Admin controlled reassignment)
 - `POST /approvals/jobs/escalate` — Run overdue SLA escalation check (non-auto-approve default)
+- `GET /approvals/modifications`, `POST /approvals/modifications/:requestId/approve`, `POST /approvals/modifications/:requestId/reject` — Review pending leave modification requests
 - `GET/POST /approvals/delegations`, `PATCH/DELETE /approvals/delegations/:id`
 
 ### Balances & Adjustments (`/api/v1/balances`)
@@ -104,9 +105,10 @@ All endpoints are served under `/api/v1`, validated with Zod, documented with Op
 - `POST /balances/jobs/accrual` — Trigger/verify idempotent accrual run (Admin)
 - `POST /balances/jobs/year-end` — Trigger carry-forward / expiry preview & execution (Admin)
 
-### Calendars, Notifications, Reports, Imports & Audit
+### Dashboard, Calendars, Notifications, Reports, Imports & Audit
+- `GET /dashboard/employee` — Employee dashboard summary, balances, recent requests, upcoming leaves & holidays
 - `GET /calendars/personal`, `GET /calendars/team`, `GET /calendars/holidays`
-- `GET /notifications`, `GET /notifications/unread-count`, `PATCH /notifications/:id/read`, `POST /notifications/read-all`, `GET/PUT /notifications/preferences`
+- `GET /notifications`, `GET /notifications/unread-count`, `PATCH /notifications/:id/read`, `POST /notifications/read-all`, `GET/PUT /notifications/preferences`, `GET/PUT /notifications/templates/:eventKey`, `GET /notifications/email-logs`
 - `GET /reports/utilization`, `/reports/department-summary`, `/reports/absence-trends`, `/reports/pending-approvals`, `/reports/encashment`, `POST /reports/export` (CSV/PDF)
 - `POST /imports/preview`, `POST /imports/confirm`, `GET /imports/:jobId`, `GET /imports/:jobId/errors`
 - `GET /audit-logs` (read-only, permission-restricted)

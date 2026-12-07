@@ -7,22 +7,28 @@ import { MAX_ATTACHMENT_BYTES } from '../../utils/storage.js';
 import {
   addLeaveCommentController,
   calculatePreviewController,
+  cancelLeaveController,
   createLeaveController,
   downloadLeaveAttachmentController,
   getLeaveDetailController,
   getLeaveHistoryController,
   listLeavesController,
+  modifyLeaveController,
   submitDraftLeaveController,
   updateDraftLeaveController,
   uploadLeaveAttachmentController,
+  withdrawLeaveController,
 } from './leaves.controller.js';
 import {
   calculatePreviewSchema,
+  cancelLeaveSchema,
   createLeaveCommentSchema,
   createLeaveSchema,
   leaveAttachmentParamsSchema,
   listLeavesQuerySchema,
+  modifyLeaveSchema,
   updateDraftLeaveSchema,
+  withdrawLeaveSchema,
 } from './leaves.schema.js';
 
 const upload = multer({
@@ -74,6 +80,27 @@ leavesRouter.post(
   requirePermission(PERMISSIONS.LEAVE_APPLY),
   validateRequest({ params: uuidParamSchema }),
   submitDraftLeaveController,
+);
+
+leavesRouter.post(
+  '/:id/withdraw',
+  requirePermission(PERMISSIONS.LEAVE_APPLY),
+  validateRequest({ params: uuidParamSchema, body: withdrawLeaveSchema }),
+  withdrawLeaveController,
+);
+
+leavesRouter.post(
+  '/:id/cancel',
+  requirePermission(PERMISSIONS.LEAVE_APPLY),
+  validateRequest({ params: uuidParamSchema, body: cancelLeaveSchema }),
+  cancelLeaveController,
+);
+
+leavesRouter.post(
+  '/:id/modify',
+  requirePermission(PERMISSIONS.LEAVE_APPLY),
+  validateRequest({ params: uuidParamSchema, body: modifyLeaveSchema }),
+  modifyLeaveController,
 );
 
 leavesRouter.get(

@@ -7,6 +7,7 @@ const timeHmSchema = z.string().regex(/^([01]\d|2[0-3]):([0-5]\d)$/, 'Expected H
 
 export const calculatePreviewSchema = z.object({
   employeeId: z.string().uuid().optional(),
+  excludeLeaveId: z.string().uuid().optional(),
   leaveTypeId: z.string().uuid(),
   startDate: isoDateSchema,
   endDate: isoDateSchema,
@@ -48,4 +49,38 @@ export const leaveAttachmentParamsSchema = z.object({
 
 export const createLeaveCommentSchema = z.object({
   body: z.string().trim().min(1, 'Comment cannot be empty').max(2000),
+});
+
+export const withdrawLeaveSchema = z.object({
+  reason: z.string().trim().max(500).optional(),
+});
+
+export const cancelLeaveSchema = z.object({
+  reason: z.string().trim().min(3, 'Cancellation reason (min 3 characters) is required').max(1000),
+  mode: z.enum(['AUTO', 'REQUEST_APPROVAL']).default('AUTO'),
+});
+
+export const modifyLeaveSchema = z.object({
+  leaveTypeId: z.string().uuid().optional(),
+  startDate: isoDateSchema,
+  endDate: isoDateSchema,
+  startHalf: z.nativeEnum(HalfDaySession).default(HalfDaySession.FULL),
+  endHalf: z.nativeEnum(HalfDaySession).default(HalfDaySession.FULL),
+  startTime: timeHmSchema.optional().nullable(),
+  endTime: timeHmSchema.optional().nullable(),
+  reason: z.string().trim().min(3, 'Modification reason (min 3 characters) is required').max(1000),
+  handoverNotes: z.string().trim().max(1000).optional().nullable(),
+  contactDetails: z.string().trim().max(255).optional().nullable(),
+});
+
+export const modificationReviewSchema = z.object({
+  comment: z.string().trim().max(500).optional(),
+});
+
+export const modificationRejectSchema = z.object({
+  reason: z.string().trim().min(3, 'Rejection reason (min 3 characters) is required').max(500),
+});
+
+export const requestIdParamSchema = z.object({
+  requestId: z.string().uuid(),
 });

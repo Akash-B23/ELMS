@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Link, NavLink, Outlet, useLocation } from 'react-router-dom';
 import {
+  Bell,
   Building2,
   CalendarDays,
   CalendarPlus,
@@ -26,6 +27,7 @@ import {
 import { clsx } from 'clsx';
 import { PERMISSIONS } from '@elms/shared';
 import { useAuth } from '../../features/auth/AuthContext';
+import { NotificationBell } from '../../features/notifications/NotificationBell';
 import { Badge } from '../ui/primitives';
 
 interface NavItem {
@@ -39,8 +41,10 @@ const NAV_ITEMS: NavItem[] = [
   { to: '/', label: 'Overview', icon: LayoutDashboard },
   { to: '/leaves/apply', label: 'Apply Leave', icon: CalendarPlus, permission: PERMISSIONS.LEAVE_APPLY },
   { to: '/leaves', label: 'My Leave', icon: ClipboardList, permission: PERMISSIONS.LEAVE_READ },
+  { to: '/my-calendar', label: 'My Calendar', icon: CalendarDays, permission: PERMISSIONS.LEAVE_READ },
   { to: '/balances', label: 'Leave Balances', icon: Wallet, permission: PERMISSIONS.BALANCE_READ },
   { to: '/holidays', label: 'Holiday Calendar', icon: CalendarDays },
+  { to: '/notifications', label: 'Notifications', icon: Bell },
   { to: '/team', label: 'Team Overview', icon: Users, permission: PERMISSIONS.LEAVE_APPROVE },
   { to: '/approvals', label: 'Pending Approvals', icon: CheckSquare, permission: PERMISSIONS.LEAVE_APPROVE },
   { to: '/team-calendar', label: 'Team Calendar', icon: CalendarDays, permission: PERMISSIONS.LEAVE_READ },
@@ -195,6 +199,7 @@ export function AppShell() {
                 <span className="hidden sm:inline">Apply Leave</span>
               </Link>
             )}
+            <NotificationBell />
             <div className="hidden sm:flex items-center gap-1.5">
               {user?.roles.map((r) => (
                 <Badge key={r.id} tone="indigo">

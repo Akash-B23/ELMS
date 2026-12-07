@@ -4,14 +4,17 @@ import { authenticate, requireAnyPermission, requirePermission, resolveTenant } 
 import { validateRequest } from '../../middleware/validate.js';
 import {
   approveAssignmentController,
+  approveModificationController,
   createDelegationController,
   getTeamOverviewController,
   listApprovalHistoryController,
   listApproverDirectoryController,
   listDelegationsController,
   listPendingApprovalsController,
+  listPendingModificationsController,
   reassignAssignmentController,
   rejectAssignmentController,
+  rejectModificationController,
   requestInfoAssignmentController,
   revokeDelegationController,
   triggerSlaEscalationController,
@@ -22,6 +25,7 @@ import {
   assignmentIdParamSchema,
   createDelegationSchema,
   listApprovalsQuerySchema,
+  modificationRequestParamSchema,
   reassignApprovalSchema,
   rejectDecisionSchema,
   requestInfoSchema,
@@ -37,6 +41,26 @@ approvalsRouter.get(
   requirePermission(PERMISSIONS.LEAVE_APPROVE),
   validateRequest({ query: listApprovalsQuerySchema }),
   listPendingApprovalsController,
+);
+
+approvalsRouter.get(
+  '/modifications',
+  requirePermission(PERMISSIONS.LEAVE_APPROVE),
+  listPendingModificationsController,
+);
+
+approvalsRouter.post(
+  '/modifications/:requestId/approve',
+  requirePermission(PERMISSIONS.LEAVE_APPROVE),
+  validateRequest({ params: modificationRequestParamSchema, body: approveDecisionSchema }),
+  approveModificationController,
+);
+
+approvalsRouter.post(
+  '/modifications/:requestId/reject',
+  requirePermission(PERMISSIONS.LEAVE_APPROVE),
+  validateRequest({ params: modificationRequestParamSchema, body: rejectDecisionSchema }),
+  rejectModificationController,
 );
 
 approvalsRouter.get(

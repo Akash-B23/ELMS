@@ -7,6 +7,10 @@ export const assignmentIdParamSchema = z.object({
   assignmentId: z.string().uuid(),
 });
 
+export const modificationRequestParamSchema = z.object({
+  requestId: z.string().uuid(),
+});
+
 export const listApprovalsQuerySchema = paginationQuerySchema.extend({
   leaveTypeId: z.string().uuid().optional(),
   includeAll: z

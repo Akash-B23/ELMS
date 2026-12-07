@@ -200,3 +200,133 @@ export type ApprovalActionType = (typeof APPROVAL_ACTION_TYPES)[number];
 
 export const COMMENT_VISIBILITIES = ['ALL', 'APPROVERS_HR'] as const;
 export type CommentVisibility = (typeof COMMENT_VISIBILITIES)[number];
+
+export const NOTIFICATION_CHANNELS = ['EMAIL', 'IN_APP'] as const;
+export type NotificationChannel = (typeof NOTIFICATION_CHANNELS)[number];
+
+export const EMAIL_DELIVERY_STATUSES = ['QUEUED', 'SENT', 'FAILED'] as const;
+export type EmailDeliveryStatus = (typeof EMAIL_DELIVERY_STATUSES)[number];
+
+export const LEAVE_CHANGE_REQUEST_STATUSES = ['PENDING', 'APPROVED', 'REJECTED', 'CANCELLED'] as const;
+export type LeaveChangeRequestStatus = (typeof LEAVE_CHANGE_REQUEST_STATUSES)[number];
+
+export const NOTIFICATION_EVENTS = {
+  LEAVE_SUBMITTED: 'LEAVE_SUBMITTED',
+  APPROVAL_REQUIRED: 'APPROVAL_REQUIRED',
+  LEAVE_APPROVED: 'LEAVE_APPROVED',
+  LEAVE_REJECTED: 'LEAVE_REJECTED',
+  LEAVE_INFO_REQUESTED: 'LEAVE_INFO_REQUESTED',
+  LEAVE_WITHDRAWN: 'LEAVE_WITHDRAWN',
+  LEAVE_CANCELLED: 'LEAVE_CANCELLED',
+  CANCELLATION_REQUESTED: 'CANCELLATION_REQUESTED',
+  CANCELLATION_DECISION: 'CANCELLATION_DECISION',
+  MODIFICATION_REQUESTED: 'MODIFICATION_REQUESTED',
+  MODIFICATION_DECISION: 'MODIFICATION_DECISION',
+  APPROVAL_ESCALATED: 'APPROVAL_ESCALATED',
+  DELEGATION_UPDATED: 'DELEGATION_UPDATED',
+  SECURITY_ALERT: 'SECURITY_ALERT',
+} as const;
+
+export type NotificationEventKey = (typeof NOTIFICATION_EVENTS)[keyof typeof NOTIFICATION_EVENTS];
+
+export const MANDATORY_NOTIFICATION_EVENTS: NotificationEventKey[] = [
+  NOTIFICATION_EVENTS.APPROVAL_REQUIRED,
+  NOTIFICATION_EVENTS.LEAVE_APPROVED,
+  NOTIFICATION_EVENTS.LEAVE_REJECTED,
+  NOTIFICATION_EVENTS.CANCELLATION_DECISION,
+  NOTIFICATION_EVENTS.MODIFICATION_DECISION,
+  NOTIFICATION_EVENTS.APPROVAL_ESCALATED,
+  NOTIFICATION_EVENTS.SECURITY_ALERT,
+];
+
+export const NOTIFICATION_EVENT_CATALOG: Array<{
+  eventKey: NotificationEventKey;
+  label: string;
+  description: string;
+  isMandatory: boolean;
+}> = [
+  {
+    eventKey: NOTIFICATION_EVENTS.SECURITY_ALERT,
+    label: 'Security & Account Alerts',
+    description: 'Password changes, MFA updates, lockouts, and invitation/activation notices.',
+    isMandatory: true,
+  },
+  {
+    eventKey: NOTIFICATION_EVENTS.APPROVAL_REQUIRED,
+    label: 'Approval Action Required',
+    description: 'New leave, cancellation, or modification requests awaiting your approval.',
+    isMandatory: true,
+  },
+  {
+    eventKey: NOTIFICATION_EVENTS.APPROVAL_ESCALATED,
+    label: 'SLA Escalation Alerts',
+    description: 'Overdue approval SLA escalation alerts.',
+    isMandatory: true,
+  },
+  {
+    eventKey: NOTIFICATION_EVENTS.LEAVE_APPROVED,
+    label: 'Leave Approved',
+    description: 'Final approval confirmation for your leave applications.',
+    isMandatory: true,
+  },
+  {
+    eventKey: NOTIFICATION_EVENTS.LEAVE_REJECTED,
+    label: 'Leave Rejected',
+    description: 'Rejection decision and reason for your leave applications.',
+    isMandatory: true,
+  },
+  {
+    eventKey: NOTIFICATION_EVENTS.CANCELLATION_DECISION,
+    label: 'Cancellation Decision',
+    description: 'Outcome of your leave cancellation requests and balance restoration.',
+    isMandatory: true,
+  },
+  {
+    eventKey: NOTIFICATION_EVENTS.MODIFICATION_DECISION,
+    label: 'Modification Decision',
+    description: 'Outcome of your leave modification requests.',
+    isMandatory: true,
+  },
+  {
+    eventKey: NOTIFICATION_EVENTS.LEAVE_SUBMITTED,
+    label: 'Leave Submission Confirmation',
+    description: 'Confirmation receipt when your leave request is submitted.',
+    isMandatory: false,
+  },
+  {
+    eventKey: NOTIFICATION_EVENTS.LEAVE_INFO_REQUESTED,
+    label: 'Information Requests & Comments',
+    description: 'Clarification questions and comments from approvers or HR.',
+    isMandatory: false,
+  },
+  {
+    eventKey: NOTIFICATION_EVENTS.LEAVE_WITHDRAWN,
+    label: 'Leave Withdrawn',
+    description: 'Notice when a pending request assigned to you is withdrawn.',
+    isMandatory: false,
+  },
+  {
+    eventKey: NOTIFICATION_EVENTS.LEAVE_CANCELLED,
+    label: 'Leave Cancelled',
+    description: 'Notice when an approved leave in your team is cancelled.',
+    isMandatory: false,
+  },
+  {
+    eventKey: NOTIFICATION_EVENTS.CANCELLATION_REQUESTED,
+    label: 'Cancellation Requests',
+    description: 'Notice when an employee requests cancellation of an ongoing/past leave.',
+    isMandatory: false,
+  },
+  {
+    eventKey: NOTIFICATION_EVENTS.MODIFICATION_REQUESTED,
+    label: 'Modification Requests',
+    description: 'Notice when an employee requests changes to an approved leave.',
+    isMandatory: false,
+  },
+  {
+    eventKey: NOTIFICATION_EVENTS.DELEGATION_UPDATED,
+    label: 'Delegation Assignments',
+    description: 'Notice when approval authority is delegated to or from you.',
+    isMandatory: false,
+  },
+];

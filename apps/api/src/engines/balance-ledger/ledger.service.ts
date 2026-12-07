@@ -449,3 +449,60 @@ export async function consumeBalanceOnApproval(
     maxNegativeBalance: params.maxNegativeBalance,
   });
 }
+
+/**
+ * Reverses any unreversed CONSUME ledger transactions for a leave application
+ * by appending REVERSAL entries (never mutating or deleting historical rows).
+ */
+export async function reverseLeaveConsumption(
+  tx: Prisma.TransactionClient,
+  params: {
+    organizationId: string;
+    leaveApplicationId: string;
+    actorId: string;
+    idempotencyKey: string;
+    reason: string;
+  },
+) {
+  const consumeTxs = await tx.leaveBalanceTransaction.findMany({
+    where: {
+      organizationId: params.organizationId,
+      leaveApplicationId: params.leaveApplicationId,
+      txType: LedgerTxType.CONSUME,
+    },
+    include: {
+      balanceAccount: { select: { leaveYear: true } },
+    },
+    orderBy: { createdAt: 'asc' },
+  });
+
+  if (consumeTxs.length === 0) return [];
+
+  const reversals = [];
+  for (const consumeTx of consumeTxs) {
+    const existingReversal = await tx.leaveBalanceTransaction.findFirst({
+      where: {
+        organizationId: params.organizationId,
+        reversedTransactionId: consumeTx.id,
+      },
+    });
+    if (existingReversal) continue;
+
+    const res = await postLedgerTransaction(tx, {
+      organizationId: params.organizationId,
+      employeeId: consumeTx.employeeId,
+      leaveTypeId: consumeTx.leaveTypeId,
+      leaveYear: consumeTx.balanceAccount.leaveYear,
+      leaveApplicationId: params.leaveApplicationId,
+      txType: LedgerTxType.REVERSAL,
+      amount: Number(consumeTx.amount),
+      reversedTransactionId: consumeTx.id,
+      idempotencyKey: `reverse-consume:${consumeTx.id}:${params.idempotencyKey}`,
+      reason: params.reason,
+      actorId: params.actorId,
+    });
+    reversals.push(res.transaction);
+  }
+
+  return reversals;
+}

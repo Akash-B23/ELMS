@@ -5,13 +5,19 @@ import {
   ApproverType,
   CommentVisibility,
   LeaveApplicationStatus,
+  LeaveChangeRequestStatus,
   Prisma,
 } from '@prisma/client';
-import { ERROR_CODES, type PendingStrategy } from '@elms/shared';
+import { ERROR_CODES, NOTIFICATION_EVENTS, type PendingStrategy } from '@elms/shared';
 import { prisma } from '../../config/prisma.js';
 import { BusinessRuleError, ConflictError, ForbiddenError, NotFoundError } from '../../utils/errors.js';
 import { recordAuditLog } from '../../modules/audit/audit.service.js';
-import { consumeBalanceOnApproval, releaseReservedBalance } from '../balance-ledger/index.js';
+import {
+  consumeBalanceOnApproval,
+  releaseReservedBalance,
+  reverseLeaveConsumption,
+} from '../balance-ledger/index.js';
+import { dispatchNotification } from '../notification-engine/index.js';
 import {
   resolveApproverUserIds,
   resolveDelegatedApprover,
@@ -44,7 +50,7 @@ function pendingStatusForSteps(steps: WorkflowStepSnapshot[], isSubsequentStep: 
   return LeaveApplicationStatus.PENDING_APPROVAL;
 }
 
-async function createAssignmentsForStepOrder(
+export async function createAssignmentsForStepOrder(
   tx: Prisma.TransactionClient,
   params: {
     organizationId: string;
@@ -346,6 +352,161 @@ export async function processApprovalDecision(
       leaveApplicationId: leave.id,
       action: ApprovalActionType.REQUEST_INFO,
       leaveStatus: leave.status,
+      isCancellationDecision: leave.status === LeaveApplicationStatus.CANCELLATION_PENDING_APPROVAL,
+      nextAssignedApproverIds: [] as string[],
+    };
+  }
+
+  // Handle Cancellation Approval / Rejection when leave is CANCELLATION_PENDING_APPROVAL
+  if (leave.status === LeaveApplicationStatus.CANCELLATION_PENDING_APPROVAL) {
+    const cancelReq = await tx.leaveCancellationRequest.findFirst({
+      where: {
+        organizationId: params.organizationId,
+        leaveApplicationId: leave.id,
+        status: LeaveChangeRequestStatus.PENDING,
+      },
+      orderBy: { createdAt: 'desc' },
+    });
+
+    if (params.action === 'REJECT') {
+      const reason = params.comment!.trim();
+      await tx.approvalAssignment.update({
+        where: { id: assignment.id },
+        data: { status: ApprovalAssignmentStatus.REJECTED, actedAt: now },
+      });
+      await tx.approvalAssignment.updateMany({
+        where: {
+          organizationId: params.organizationId,
+          leaveApplicationId: leave.id,
+          id: { not: assignment.id },
+          status: ApprovalAssignmentStatus.PENDING,
+        },
+        data: { status: ApprovalAssignmentStatus.CANCELLED, actedAt: now },
+      });
+      await tx.approvalAction.create({
+        data: {
+          organizationId: params.organizationId,
+          assignmentId: assignment.id,
+          leaveApplicationId: leave.id,
+          actorId: params.actorUserId,
+          action: ApprovalActionType.REJECT,
+          comment: reason,
+          idempotencyKey: params.idempotencyKey,
+        },
+      });
+      if (cancelReq) {
+        await tx.leaveCancellationRequest.update({
+          where: { id: cancelReq.id },
+          data: {
+            status: LeaveChangeRequestStatus.REJECTED,
+            reviewedById: params.actorUserId,
+            reviewComment: reason,
+            reviewedAt: now,
+          },
+        });
+      }
+      await transitionLeaveStatus(tx, {
+        organizationId: params.organizationId,
+        leaveApplicationId: leave.id,
+        fromStatus: leave.status,
+        toStatus: LeaveApplicationStatus.APPROVED,
+        actorId: params.actorUserId,
+        approvalStep: assignment.stepOrder,
+        comment: `Cancellation rejected: ${reason}`,
+      });
+      await recordAuditLog(tx, {
+        organizationId: params.organizationId,
+        actorId: params.actorUserId,
+        action: 'LEAVE_CANCELLATION_REJECTED',
+        entityType: 'leave_application',
+        entityId: leave.id,
+        oldValues: { status: leave.status },
+        newValues: { status: LeaveApplicationStatus.APPROVED, reason },
+        reason,
+        requestId: params.requestId,
+      });
+      return {
+        replayed: false,
+        assignmentId: assignment.id,
+        leaveApplicationId: leave.id,
+        action: ApprovalActionType.REJECT,
+        leaveStatus: LeaveApplicationStatus.APPROVED,
+        isCancellationDecision: true,
+        nextAssignedApproverIds: [] as string[],
+      };
+    }
+
+    const cleanComment = params.comment?.trim() || null;
+    await tx.approvalAssignment.update({
+      where: { id: assignment.id },
+      data: { status: ApprovalAssignmentStatus.APPROVED, actedAt: now },
+    });
+    await tx.approvalAssignment.updateMany({
+      where: {
+        organizationId: params.organizationId,
+        leaveApplicationId: leave.id,
+        id: { not: assignment.id },
+        status: ApprovalAssignmentStatus.PENDING,
+      },
+      data: { status: ApprovalAssignmentStatus.CANCELLED, actedAt: now },
+    });
+    await tx.approvalAction.create({
+      data: {
+        organizationId: params.organizationId,
+        assignmentId: assignment.id,
+        leaveApplicationId: leave.id,
+        actorId: params.actorUserId,
+        action: ApprovalActionType.APPROVE,
+        comment: cleanComment,
+        idempotencyKey: params.idempotencyKey,
+      },
+    });
+    if (cancelReq) {
+      await tx.leaveCancellationRequest.update({
+        where: { id: cancelReq.id },
+        data: {
+          status: LeaveChangeRequestStatus.APPROVED,
+          reviewedById: params.actorUserId,
+          reviewComment: cleanComment,
+          reviewedAt: now,
+        },
+      });
+    }
+    await transitionLeaveStatus(tx, {
+      organizationId: params.organizationId,
+      leaveApplicationId: leave.id,
+      fromStatus: leave.status,
+      toStatus: LeaveApplicationStatus.CANCELLED,
+      actorId: params.actorUserId,
+      approvalStep: assignment.stepOrder,
+      comment: cleanComment ? `Cancellation approved: ${cleanComment}` : 'Leave cancellation approved',
+    });
+    await reverseLeaveConsumption(tx, {
+      organizationId: params.organizationId,
+      leaveApplicationId: leave.id,
+      actorId: params.actorUserId,
+      idempotencyKey: params.idempotencyKey,
+      reason: `Reversal on approved cancellation of ${leave.referenceNumber}`,
+    });
+    await recordAuditLog(tx, {
+      organizationId: params.organizationId,
+      actorId: params.actorUserId,
+      action: 'LEAVE_CANCELLATION_APPROVED',
+      entityType: 'leave_application',
+      entityId: leave.id,
+      oldValues: { status: leave.status },
+      newValues: { status: LeaveApplicationStatus.CANCELLED, comment: cleanComment },
+      reason: cleanComment,
+      requestId: params.requestId,
+    });
+    return {
+      replayed: false,
+      assignmentId: assignment.id,
+      leaveApplicationId: leave.id,
+      action: ApprovalActionType.APPROVE,
+      leaveStatus: LeaveApplicationStatus.CANCELLED,
+      isCancellationDecision: true,
+      nextAssignedApproverIds: [] as string[],
     };
   }
 
@@ -427,6 +588,8 @@ export async function processApprovalDecision(
       leaveApplicationId: leave.id,
       action: ApprovalActionType.REJECT,
       leaveStatus: LeaveApplicationStatus.REJECTED,
+      isCancellationDecision: false,
+      nextAssignedApproverIds: [] as string[],
     };
   }
 
@@ -463,6 +626,7 @@ export async function processApprovalDecision(
   });
 
   let finalLeaveStatus: LeaveApplicationStatus = leave.status;
+  let nextAssignedApproverIds: string[] = [];
 
   if (remainingInStep > 0) {
     await tx.leaveApplicationHistory.create({
@@ -486,7 +650,7 @@ export async function processApprovalDecision(
 
     if (nextStepOrder !== undefined) {
       const nextSteps = (workflowSnapshot.steps ?? []).filter((s) => s.stepOrder === nextStepOrder);
-      await createAssignmentsForStepOrder(tx, {
+      const createdNext = await createAssignmentsForStepOrder(tx, {
         organizationId: params.organizationId,
         leaveApplicationId: leave.id,
         leaveTypeId: leave.leaveTypeId,
@@ -495,6 +659,7 @@ export async function processApprovalDecision(
         stepOrder: nextStepOrder,
         now,
       });
+      nextAssignedApproverIds = createdNext.map((a) => a.assignedApproverId);
 
       finalLeaveStatus = pendingStatusForSteps(nextSteps, true);
       await transitionLeaveStatus(tx, {
@@ -555,6 +720,8 @@ export async function processApprovalDecision(
     leaveApplicationId: leave.id,
     action: ApprovalActionType.APPROVE,
     leaveStatus: finalLeaveStatus,
+    isCancellationDecision: false,
+    nextAssignedApproverIds,
   };
 }
 
@@ -688,6 +855,14 @@ export async function processOverdueSlaEscalations(
 
   let escalatedCount = 0;
   let autoApprovedCount = 0;
+  const escalationNotifications: Array<{
+    organizationId: string;
+    assignmentId: string;
+    leaveApplicationId: string;
+    referenceNumber: string;
+    applicantName: string;
+    escalatedToId: string;
+  }> = [];
 
   for (const candidate of overdueCandidates) {
     await prisma.$transaction(async (tx) => {
@@ -707,7 +882,7 @@ export async function processOverdueSlaEscalations(
           leaveApplication: {
             include: {
               employee: {
-                select: { id: true, userId: true, departmentId: true, locationId: true },
+                select: { id: true, userId: true, legalName: true, departmentId: true, locationId: true },
               },
             },
           },
@@ -848,7 +1023,46 @@ export async function processOverdueSlaEscalations(
       });
 
       escalatedCount += 1;
+      if (escalatedToId) {
+        escalationNotifications.push({
+          organizationId: assignment.organizationId,
+          assignmentId: assignment.id,
+          leaveApplicationId: assignment.leaveApplicationId,
+          referenceNumber: assignment.leaveApplication.referenceNumber,
+          applicantName: assignment.leaveApplication.employee.legalName,
+          escalatedToId,
+        });
+      }
     });
+  }
+
+  for (const note of escalationNotifications) {
+    const targetUser = await prisma.user.findUnique({
+      where: { id: note.escalatedToId },
+      select: {
+        id: true,
+        officialEmail: true,
+        employeeProfile: { select: { legalName: true } },
+      },
+    });
+    if (targetUser) {
+      await dispatchNotification({
+        organizationId: note.organizationId,
+        eventKey: NOTIFICATION_EVENTS.APPROVAL_ESCALATED,
+        dedupeKey: `sla-escalated:${note.assignmentId}:${targetUser.id}`,
+        recipient: {
+          userId: targetUser.id,
+          email: targetUser.officialEmail,
+          name: targetUser.employeeProfile?.legalName ?? targetUser.officialEmail,
+        },
+        variables: {
+          referenceNumber: note.referenceNumber,
+          applicantName: note.applicantName,
+        },
+        entityType: 'leave_application',
+        entityId: note.leaveApplicationId,
+      });
+    }
   }
 
   return { checkedCount: overdueCandidates.length, escalatedCount, autoApprovedCount };

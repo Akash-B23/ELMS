@@ -5,7 +5,7 @@ import {
   LeaveApplicationStatus,
   Prisma,
 } from '@prisma/client';
-import { PERMISSIONS, SYSTEM_ROLES } from '@elms/shared';
+import { NOTIFICATION_EVENTS, PERMISSIONS, SYSTEM_ROLES } from '@elms/shared';
 import type { z } from 'zod';
 import { prisma } from '../../config/prisma.js';
 import type { AuthContext } from '../../types/express.js';
@@ -19,6 +19,10 @@ import {
   processOverdueSlaEscalations,
   reassignApprovalAssignment,
 } from '../../engines/approval-workflow/index.js';
+import {
+  dispatchManyNotifications,
+  dispatchNotification,
+} from '../../engines/notification-engine/index.js';
 import type {
   createDelegationSchema,
   listApprovalsQuerySchema,
@@ -281,7 +285,7 @@ export async function decideApproval(
   const isSuperAdmin = auth.roles.includes(SYSTEM_ROLES.SUPER_ADMIN);
   const allowOrgOverride = isSuperAdmin && auth.permissions[PERMISSIONS.LEAVE_APPROVE] === DataScope.ORGANIZATION;
 
-  return prisma.$transaction((tx) =>
+  const result = await prisma.$transaction((tx) =>
     processApprovalDecision(tx, {
       organizationId: auth.organizationId,
       assignmentId,
@@ -293,6 +297,130 @@ export async function decideApproval(
       requestId: meta.requestId,
     }),
   );
+
+  if (!result.replayed) {
+    const leave = await prisma.leaveApplication.findUnique({
+      where: { id: result.leaveApplicationId },
+      include: {
+        leaveType: { select: { name: true } },
+        employee: { select: { userId: true, legalName: true, officialEmail: true } },
+      },
+    });
+    const actor = await prisma.user.findUnique({
+      where: { id: auth.userId },
+      select: { officialEmail: true, employeeProfile: { select: { legalName: true } } },
+    });
+    const actorName = actor?.employeeProfile?.legalName ?? actor?.officialEmail ?? 'Approver';
+
+    if (leave) {
+      const startIso = dateToIsoUtc(leave.startDate);
+      const endIso = dateToIsoUtc(leave.endDate);
+      const recipient = {
+        userId: leave.employee.userId,
+        email: leave.employee.officialEmail,
+        name: leave.employee.legalName,
+      };
+
+      if (action === 'REQUEST_INFO') {
+        await dispatchNotification({
+          organizationId: auth.organizationId,
+          eventKey: NOTIFICATION_EVENTS.LEAVE_INFO_REQUESTED,
+          dedupeKey: `info-req:${assignmentId}:${idempotencyKey}`,
+          recipient,
+          variables: {
+            referenceNumber: leave.referenceNumber,
+            actorName,
+            comment: comment ?? '',
+          },
+          entityType: 'leave_application',
+          entityId: leave.id,
+        });
+      } else if (result.isCancellationDecision) {
+        await dispatchNotification({
+          organizationId: auth.organizationId,
+          eventKey: NOTIFICATION_EVENTS.CANCELLATION_DECISION,
+          dedupeKey: `cancel-decision:${assignmentId}:${idempotencyKey}`,
+          recipient,
+          variables: {
+            referenceNumber: leave.referenceNumber,
+            startDate: startIso,
+            endDate: endIso,
+            decision: action === 'APPROVE' ? 'approved' : 'rejected',
+            comment: comment ?? '',
+          },
+          entityType: 'leave_application',
+          entityId: leave.id,
+        });
+      } else if (result.leaveStatus === LeaveApplicationStatus.APPROVED) {
+        await dispatchNotification({
+          organizationId: auth.organizationId,
+          eventKey: NOTIFICATION_EVENTS.LEAVE_APPROVED,
+          dedupeKey: `leave-approved:${leave.id}:${idempotencyKey}`,
+          recipient,
+          variables: {
+            referenceNumber: leave.referenceNumber,
+            leaveTypeName: leave.leaveType.name,
+            startDate: startIso,
+            endDate: endIso,
+            deductibleUnits: Number(leave.deductibleUnits),
+          },
+          entityType: 'leave_application',
+          entityId: leave.id,
+        });
+      } else if (result.leaveStatus === LeaveApplicationStatus.REJECTED) {
+        await dispatchNotification({
+          organizationId: auth.organizationId,
+          eventKey: NOTIFICATION_EVENTS.LEAVE_REJECTED,
+          dedupeKey: `leave-rejected:${leave.id}:${idempotencyKey}`,
+          recipient,
+          variables: {
+            referenceNumber: leave.referenceNumber,
+            leaveTypeName: leave.leaveType.name,
+            startDate: startIso,
+            endDate: endIso,
+            reason: comment ?? 'Rejected by approver',
+          },
+          entityType: 'leave_application',
+          entityId: leave.id,
+        });
+      }
+
+      if (result.nextAssignedApproverIds && result.nextAssignedApproverIds.length > 0) {
+        const nextApprovers = await prisma.user.findMany({
+          where: { id: { in: result.nextAssignedApproverIds } },
+          select: {
+            id: true,
+            officialEmail: true,
+            employeeProfile: { select: { legalName: true } },
+          },
+        });
+        await dispatchManyNotifications(
+          nextApprovers.map((u) => ({
+            organizationId: auth.organizationId,
+            eventKey: NOTIFICATION_EVENTS.APPROVAL_REQUIRED,
+            dedupeKey: `approval-required:${leave.id}:step:${u.id}:${idempotencyKey}`,
+            recipient: {
+              userId: u.id,
+              email: u.officialEmail,
+              name: u.employeeProfile?.legalName ?? u.officialEmail,
+            },
+            variables: {
+              referenceNumber: leave.referenceNumber,
+              applicantName: leave.employee.legalName,
+              leaveTypeName: leave.leaveType.name,
+              startDate: startIso,
+              endDate: endIso,
+              deductibleUnits: Number(leave.deductibleUnits),
+            },
+            entityType: 'leave_application',
+            entityId: leave.id,
+          })),
+        );
+      }
+    }
+  }
+
+  return result;
 }
 
 export async function reassignApproval(
@@ -301,7 +429,7 @@ export async function reassignApproval(
   input: z.infer<typeof reassignApprovalSchema>,
   meta: { requestId?: string },
 ) {
-  return prisma.$transaction((tx) =>
+  const result = await prisma.$transaction((tx) =>
     reassignApprovalAssignment(tx, {
       organizationId: auth.organizationId,
       assignmentId,
@@ -311,6 +439,45 @@ export async function reassignApproval(
       requestId: meta.requestId,
     }),
   );
+
+  const replacement = result.replacementAssignment;
+  const [targetUser, leave] = await Promise.all([
+    prisma.user.findUnique({
+      where: { id: replacement.assignedApproverId },
+      select: { id: true, officialEmail: true, employeeProfile: { select: { legalName: true } } },
+    }),
+    prisma.leaveApplication.findUnique({
+      where: { id: replacement.leaveApplicationId },
+      include: {
+        leaveType: { select: { name: true } },
+        employee: { select: { legalName: true } },
+      },
+    }),
+  ]);
+  if (targetUser && leave) {
+    await dispatchNotification({
+      organizationId: auth.organizationId,
+      eventKey: NOTIFICATION_EVENTS.APPROVAL_REQUIRED,
+      dedupeKey: `approval-reassigned:${replacement.id}`,
+      recipient: {
+        userId: targetUser.id,
+        email: targetUser.officialEmail,
+        name: targetUser.employeeProfile?.legalName ?? targetUser.officialEmail,
+      },
+      variables: {
+        referenceNumber: leave.referenceNumber,
+        applicantName: leave.employee.legalName,
+        leaveTypeName: leave.leaveType.name,
+        startDate: dateToIsoUtc(leave.startDate),
+        endDate: dateToIsoUtc(leave.endDate),
+        deductibleUnits: Number(leave.deductibleUnits),
+      },
+      entityType: 'leave_application',
+      entityId: leave.id,
+    });
+  }
+
+  return result;
 }
 
 export async function triggerSlaEscalationJob(auth: AuthContext) {
@@ -566,7 +733,7 @@ export async function createDelegation(
     }
   }
 
-  return prisma.$transaction(async (tx) => {
+  const delegation = await prisma.$transaction(async (tx) => {
     const created = await tx.approvalDelegation.create({
       data: {
         organizationId: auth.organizationId,
@@ -621,6 +788,26 @@ export async function createDelegation(
       endDate: dateToIsoUtc(created.endDate),
     };
   });
+
+  await dispatchNotification({
+    organizationId: auth.organizationId,
+    eventKey: NOTIFICATION_EVENTS.DELEGATION_UPDATED,
+    dedupeKey: `delegation-created:${delegation.id}`,
+    recipient: {
+      userId: delegation.delegate.id,
+      email: delegation.delegate.officialEmail,
+      name: delegation.delegate.employeeProfile?.legalName ?? delegation.delegate.officialEmail,
+    },
+    variables: {
+      actorName: delegation.delegator.employeeProfile?.legalName ?? delegation.delegator.officialEmail,
+      startDate: delegation.startDate,
+      endDate: delegation.endDate,
+    },
+    entityType: 'approval_delegation',
+    entityId: delegation.id,
+  });
+
+  return delegation;
 }
 
 export async function updateDelegation(

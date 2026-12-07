@@ -158,6 +158,17 @@ calendarsPublicRouter.get('/holidays', async (req: Request, res: Response) => {
 });
 
 calendarsPublicRouter.get(
+  '/personal',
+  requirePermission(PERMISSIONS.LEAVE_READ),
+  validateRequest({ query: teamCalendarQuerySchema }),
+  async (req: Request, res: Response) => {
+    const query = req.validatedQuery as Parameters<typeof calendarsService.getPersonalCalendar>[1];
+    const result = await calendarsService.getPersonalCalendar(req.auth!, query);
+    sendSuccess(res, result);
+  },
+);
+
+calendarsPublicRouter.get(
   '/team',
   requirePermission(PERMISSIONS.LEAVE_READ),
   validateRequest({ query: teamCalendarQuerySchema }),

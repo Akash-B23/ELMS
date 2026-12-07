@@ -1,8 +1,9 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
-import { CalendarPlus, Download, Eye, FileUp, Send } from 'lucide-react';
-import { LEAVE_APPLICATION_STATUSES } from '@elms/shared';
+import { Ban, CalendarPlus, Download, Edit3, Eye, FileUp, RotateCcw, Send } from 'lucide-react';
+import { HALF_DAY_SESSIONS, LEAVE_APPLICATION_STATUSES } from '@elms/shared';
+import { useAuth } from '../auth/AuthContext';
 import { ApiClientError, apiDownloadFile, apiFetch, apiUpload } from '../../lib/api-client';
 import {
   Badge,
@@ -11,9 +12,11 @@ import {
   EmptyState,
   ErrorState,
   Input,
+  Label,
   LoadingSkeleton,
   Modal,
   Select,
+  Textarea,
 } from '../../components/ui/primitives';
 
 interface LeaveRow {
@@ -24,6 +27,8 @@ interface LeaveRow {
   endDate: string;
   startHalf: string;
   endHalf: string;
+  startTime?: string | null;
+  endTime?: string | null;
   calendarDays: number;
   workingDays: number;
   weekendDays: number;
@@ -60,17 +65,52 @@ interface LeaveRow {
     assignedApprover: { officialEmail: string; employeeProfile?: { legalName: string } | null };
     delegatedFrom?: { officialEmail: string; employeeProfile?: { legalName: string } | null } | null;
   }>;
+  cancellationRequests?: Array<{
+    id: string;
+    reason: string;
+    status: string;
+    reviewComment: string | null;
+    createdAt: string;
+    reviewedAt: string | null;
+  }>;
+  modificationRequests?: Array<{
+    id: string;
+    reason: string;
+    status: string;
+    reviewComment: string | null;
+    createdAt: string;
+    originalSnapshotJson: { startDate: string; endDate: string; deductibleUnits: number };
+    proposedChangesJson: { startDate: string; endDate: string; deductibleUnits: number };
+  }>;
 }
+
+interface CalcPreviewResponse {
+  valid: boolean;
+  deductibleUnits: number;
+  workingDays: number;
+  sandwichDays: number;
+  errors: Array<{ message: string }>;
+}
+
+const WITHDRAWABLE_STATUSES = [
+  'SUBMITTED',
+  'PENDING_APPROVAL',
+  'PENDING_MANAGER_APPROVAL',
+  'PENDING_HR_REVIEW',
+  'PENDING_ADDITIONAL_APPROVAL',
+  'PARTIALLY_APPROVED',
+];
 
 function statusTone(status: string): 'emerald' | 'amber' | 'rose' | 'indigo' | 'slate' {
   if (status === 'APPROVED') return 'emerald';
-  if (status.startsWith('PENDING') || status === 'CANCELLATION_REQUESTED') return 'amber';
-  if (status === 'REJECTED' || status === 'REVOKED') return 'rose';
+  if (status.startsWith('PENDING') || status.startsWith('CANCELLATION')) return 'amber';
+  if (status === 'REJECTED' || status === 'REVOKED' || status === 'CANCELLED') return 'rose';
   if (status === 'SUBMITTED') return 'indigo';
   return 'slate';
 }
 
 export function MyLeavesPage() {
+  const { user } = useAuth();
   const queryClient = useQueryClient();
   const [page, setPage] = useState(1);
   const [statusFilter, setStatusFilter] = useState('');
@@ -78,6 +118,21 @@ export function MyLeavesPage() {
   const [selectedLeave, setSelectedLeave] = useState<LeaveRow | null>(null);
   const [replyText, setReplyText] = useState('');
   const [actionError, setActionError] = useState<string | null>(null);
+  const [actionSuccess, setActionSuccess] = useState<string | null>(null);
+
+  const [changeModal, setChangeModal] = useState<'withdraw' | 'cancel' | 'modify' | null>(null);
+  const [changeReason, setChangeReason] = useState('');
+  const [forceCancelApproval, setForceCancelApproval] = useState(false);
+  const [modForm, setModForm] = useState({
+    startDate: '',
+    endDate: '',
+    startHalf: 'FULL',
+    endHalf: 'FULL',
+    startTime: '',
+    endTime: '',
+  });
+  const [modPreview, setModPreview] = useState<CalcPreviewResponse | null>(null);
+  const [modPreviewError, setModPreviewError] = useState<string | null>(null);
 
   const query = useQuery({
     queryKey: ['my-leaves', page, statusFilter, search],
@@ -144,6 +199,152 @@ export function MyLeavesPage() {
       setActionError(err instanceof ApiClientError ? err.message : 'Unable to add comment');
     },
   });
+
+  const invalidateLeaveCaches = async () => {
+    await queryClient.invalidateQueries({ queryKey: ['my-leaves'] });
+    await queryClient.invalidateQueries({ queryKey: ['my-balances'] });
+    await queryClient.invalidateQueries({ queryKey: ['balance-ledger'] });
+    await queryClient.invalidateQueries({ queryKey: ['dashboard-employee'] });
+    await queryClient.invalidateQueries({ queryKey: ['personal-calendar'] });
+    await queryClient.invalidateQueries({ queryKey: ['notifications'] });
+  };
+
+  useEffect(() => {
+    if (changeModal !== 'modify' || !selectedLeave || !modForm.startDate || !modForm.endDate) return;
+    let cancelled = false;
+    const run = async () => {
+      try {
+        const res = await apiFetch<CalcPreviewResponse>('/leaves/calculate-preview', {
+          method: 'POST',
+          body: JSON.stringify({
+            excludeLeaveId: selectedLeave.id,
+            leaveTypeId: selectedLeave.leaveType.id,
+            startDate: modForm.startDate,
+            endDate: modForm.endDate,
+            startHalf: modForm.startHalf,
+            endHalf: modForm.endHalf,
+            startTime: modForm.startHalf === 'HOURLY' ? modForm.startTime || null : null,
+            endTime: modForm.startHalf === 'HOURLY' ? modForm.endTime || null : null,
+          }),
+        });
+        if (!cancelled) {
+          setModPreview(res.data);
+          setModPreviewError(null);
+        }
+      } catch (err) {
+        if (!cancelled) {
+          setModPreview(null);
+          setModPreviewError(err instanceof ApiClientError ? err.message : 'Preview unavailable');
+        }
+      }
+    };
+    void run();
+    return () => {
+      cancelled = true;
+    };
+  }, [changeModal, selectedLeave, modForm]);
+
+  const withdrawMutation = useMutation({
+    mutationFn: async ({ leaveId, reason }: { leaveId: string; reason?: string }) =>
+      apiFetch<LeaveRow>(`/leaves/${leaveId}/withdraw`, {
+        method: 'POST',
+        headers: { 'Idempotency-Key': crypto.randomUUID() },
+        body: JSON.stringify({ reason: reason?.trim() || undefined }),
+      }),
+    onSuccess: async (res) => {
+      setSelectedLeave(res.data);
+      setChangeModal(null);
+      setChangeReason('');
+      setActionError(null);
+      setActionSuccess('Leave application withdrawn and any balance reservation released.');
+      await invalidateLeaveCaches();
+    },
+    onError: (err) => {
+      setActionError(err instanceof ApiClientError ? err.message : 'Unable to withdraw leave');
+    },
+  });
+
+  const cancelMutation = useMutation({
+    mutationFn: async ({
+      leaveId,
+      reason,
+      mode,
+    }: {
+      leaveId: string;
+      reason: string;
+      mode: 'AUTO' | 'REQUEST_APPROVAL';
+    }) =>
+      apiFetch<LeaveRow>(`/leaves/${leaveId}/cancel`, {
+        method: 'POST',
+        headers: { 'Idempotency-Key': crypto.randomUUID() },
+        body: JSON.stringify({ reason, mode }),
+      }),
+    onSuccess: async (res) => {
+      setSelectedLeave(res.data);
+      setChangeModal(null);
+      setChangeReason('');
+      setActionError(null);
+      setActionSuccess(
+        res.data.status === 'CANCELLED'
+          ? 'Approved leave cancelled and consumed balance restored via ledger reversal.'
+          : 'Cancellation request submitted for approval.',
+      );
+      await invalidateLeaveCaches();
+    },
+    onError: (err) => {
+      setActionError(err instanceof ApiClientError ? err.message : 'Unable to cancel leave');
+    },
+  });
+
+  const modifyMutation = useMutation({
+    mutationFn: async ({ leaveId }: { leaveId: string }) =>
+      apiFetch(`/leaves/${leaveId}/modify`, {
+        method: 'POST',
+        body: JSON.stringify({
+          startDate: modForm.startDate,
+          endDate: modForm.endDate,
+          startHalf: modForm.startHalf,
+          endHalf: modForm.endHalf,
+          startTime: modForm.startHalf === 'HOURLY' ? modForm.startTime || null : null,
+          endTime: modForm.startHalf === 'HOURLY' ? modForm.endTime || null : null,
+          reason: changeReason.trim(),
+        }),
+      }),
+    onSuccess: async () => {
+      if (selectedLeave) {
+        const detail = await apiFetch<LeaveRow>(`/leaves/${selectedLeave.id}`);
+        setSelectedLeave(detail.data);
+      }
+      setChangeModal(null);
+      setChangeReason('');
+      setActionError(null);
+      setActionSuccess('Modification request submitted; original leave snapshot preserved until approved.');
+      await invalidateLeaveCaches();
+    },
+    onError: (err) => {
+      setActionError(err instanceof ApiClientError ? err.message : 'Unable to request modification');
+    },
+  });
+
+  const openChangeModal = (mode: 'withdraw' | 'cancel' | 'modify', leave: LeaveRow) => {
+    setActionError(null);
+    setActionSuccess(null);
+    setChangeReason('');
+    setForceCancelApproval(false);
+    if (mode === 'modify') {
+      setModForm({
+        startDate: leave.startDate,
+        endDate: leave.endDate,
+        startHalf: leave.startHalf,
+        endHalf: leave.endHalf,
+        startTime: leave.startTime ?? '',
+        endTime: leave.endTime ?? '',
+      });
+      setModPreview(null);
+      setModPreviewError(null);
+    }
+    setChangeModal(mode);
+  };
 
   const items = query.data?.data ?? [];
   const meta = query.data?.meta;
@@ -492,23 +693,301 @@ export function MyLeavesPage() {
               </div>
             </div>
 
+            {selectedLeave.cancellationRequests && selectedLeave.cancellationRequests.length > 0 && (
+              <div>
+                <div className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-500">
+                  Cancellation Requests
+                </div>
+                <div className="space-y-1.5">
+                  {selectedLeave.cancellationRequests.map((cr) => (
+                    <div key={cr.id} className="rounded-lg border border-slate-200 bg-slate-50 p-2.5 text-xs">
+                      <div className="flex items-center justify-between">
+                        <span className="font-semibold text-slate-800">{cr.reason}</span>
+                        <Badge tone={cr.status === 'APPROVED' ? 'emerald' : cr.status === 'REJECTED' ? 'rose' : 'amber'}>
+                          {cr.status}
+                        </Badge>
+                      </div>
+                      {cr.reviewComment && (
+                        <div className="mt-1 text-slate-600">Review note: {cr.reviewComment}</div>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {selectedLeave.modificationRequests && selectedLeave.modificationRequests.length > 0 && (
+              <div>
+                <div className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-500">
+                  Modification Requests
+                </div>
+                <div className="space-y-1.5">
+                  {selectedLeave.modificationRequests.map((mr) => (
+                    <div key={mr.id} className="rounded-lg border border-slate-200 bg-slate-50 p-2.5 text-xs">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-mono text-slate-800">
+                          {mr.originalSnapshotJson.startDate} → {mr.originalSnapshotJson.endDate} (
+                          {mr.originalSnapshotJson.deductibleUnits}d) ⇒{' '}
+                          <strong className="text-indigo-700">
+                            {mr.proposedChangesJson.startDate} → {mr.proposedChangesJson.endDate} (
+                            {mr.proposedChangesJson.deductibleUnits}d)
+                          </strong>
+                        </span>
+                        <Badge tone={mr.status === 'APPROVED' ? 'emerald' : mr.status === 'REJECTED' ? 'rose' : 'amber'}>
+                          {mr.status}
+                        </Badge>
+                      </div>
+                      <div className="mt-1 text-slate-600">Reason: {mr.reason}</div>
+                      {mr.reviewComment && (
+                        <div className="mt-0.5 text-slate-600">Review note: {mr.reviewComment}</div>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {actionSuccess && (
+              <div className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-800">
+                {actionSuccess}
+              </div>
+            )}
+
             {actionError && (
               <div className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-800">
                 {actionError}
               </div>
             )}
 
-            {selectedLeave.status === 'DRAFT' && (
-              <div className="flex justify-end border-t border-slate-200 pt-3">
-                <Button
-                  disabled={submitDraftMutation.isPending}
-                  onClick={() => submitDraftMutation.mutate(selectedLeave.id)}
-                >
-                  <Send className="h-3.5 w-3.5" />
-                  {submitDraftMutation.isPending ? 'Submitting...' : 'Submit Draft'}
-                </Button>
+            {user?.employeeProfile?.id === selectedLeave.employee.id && (
+              <div className="flex flex-wrap justify-end gap-2 border-t border-slate-200 pt-3">
+                {selectedLeave.status === 'DRAFT' && (
+                  <Button
+                    disabled={submitDraftMutation.isPending}
+                    onClick={() => submitDraftMutation.mutate(selectedLeave.id)}
+                  >
+                    <Send className="h-3.5 w-3.5" />
+                    {submitDraftMutation.isPending ? 'Submitting...' : 'Submit Draft'}
+                  </Button>
+                )}
+
+                {WITHDRAWABLE_STATUSES.includes(selectedLeave.status) && (
+                  <Button
+                    variant="outline"
+                    onClick={() => openChangeModal('withdraw', selectedLeave)}
+                  >
+                    <RotateCcw className="h-3.5 w-3.5" />
+                    Withdraw Request
+                  </Button>
+                )}
+
+                {selectedLeave.status === 'APPROVED' && (
+                  <>
+                    <Button
+                      variant="outline"
+                      disabled={selectedLeave.modificationRequests?.some((m) => m.status === 'PENDING')}
+                      onClick={() => openChangeModal('modify', selectedLeave)}
+                    >
+                      <Edit3 className="h-3.5 w-3.5" />
+                      Request Modification
+                    </Button>
+                    <Button
+                      variant="danger"
+                      disabled={selectedLeave.cancellationRequests?.some((c) => c.status === 'PENDING')}
+                      onClick={() => openChangeModal('cancel', selectedLeave)}
+                    >
+                      <Ban className="h-3.5 w-3.5" />
+                      Cancel Leave
+                    </Button>
+                  </>
+                )}
               </div>
             )}
+          </div>
+        )}
+      </Modal>
+
+      <Modal
+        open={Boolean(changeModal && selectedLeave)}
+        title={
+          changeModal === 'withdraw'
+            ? `Withdraw ${selectedLeave?.referenceNumber}`
+            : changeModal === 'cancel'
+              ? `Cancel ${selectedLeave?.referenceNumber}`
+              : `Modify Approved Leave ${selectedLeave?.referenceNumber}`
+        }
+        onClose={() => setChangeModal(null)}
+        maxWidth="max-w-lg"
+      >
+        {selectedLeave && changeModal === 'withdraw' && (
+          <div className="space-y-4 text-sm">
+            <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">
+              Withdrawing this pending request will cancel pending approval tasks and release any{' '}
+              <strong>{selectedLeave.deductibleUnits.toFixed(2)} day(s)</strong> reserved balance.
+            </div>
+            <div>
+              <Label>Reason (optional)</Label>
+              <Textarea
+                rows={3}
+                placeholder="Optional note for your approver..."
+                value={changeReason}
+                onChange={(e) => setChangeReason(e.target.value)}
+              />
+            </div>
+            <div className="flex justify-end gap-2">
+              <Button variant="outline" onClick={() => setChangeModal(null)}>
+                Keep Request
+              </Button>
+              <Button
+                variant="danger"
+                disabled={withdrawMutation.isPending}
+                onClick={() =>
+                  withdrawMutation.mutate({ leaveId: selectedLeave.id, reason: changeReason })
+                }
+              >
+                {withdrawMutation.isPending ? 'Withdrawing...' : 'Confirm Withdrawal'}
+              </Button>
+            </div>
+          </div>
+        )}
+
+        {selectedLeave && changeModal === 'cancel' && (
+          <div className="space-y-4 text-sm">
+            <div className="rounded-lg border border-rose-200 bg-rose-50 p-3 text-xs text-rose-900">
+              Cancelling an approved leave restores{' '}
+              <strong>{selectedLeave.deductibleUnits.toFixed(2)} day(s)</strong> via an append-only ledger reversal.
+              Future leaves cancel immediately; ongoing or past leaves route to your approver for sign-off.
+            </div>
+            <div>
+              <Label>Cancellation Reason *</Label>
+              <Textarea
+                rows={3}
+                placeholder="Provide reason for cancellation (minimum 3 characters)..."
+                value={changeReason}
+                onChange={(e) => setChangeReason(e.target.value)}
+              />
+            </div>
+            <label className="flex items-center gap-2 text-xs text-slate-700">
+              <input
+                type="checkbox"
+                checked={forceCancelApproval}
+                onChange={(e) => setForceCancelApproval(e.target.checked)}
+              />
+              Route cancellation through manager/HR approval even if leave has not started
+            </label>
+            <div className="flex justify-end gap-2">
+              <Button variant="outline" onClick={() => setChangeModal(null)}>
+                Back
+              </Button>
+              <Button
+                variant="danger"
+                disabled={cancelMutation.isPending || changeReason.trim().length < 3}
+                onClick={() =>
+                  cancelMutation.mutate({
+                    leaveId: selectedLeave.id,
+                    reason: changeReason.trim(),
+                    mode: forceCancelApproval ? 'REQUEST_APPROVAL' : 'AUTO',
+                  })
+                }
+              >
+                {cancelMutation.isPending ? 'Processing...' : 'Confirm Cancellation'}
+              </Button>
+            </div>
+          </div>
+        )}
+
+        {selectedLeave && changeModal === 'modify' && (
+          <div className="space-y-4 text-sm">
+            <div className="rounded-lg border border-slate-200 bg-slate-50 p-3 text-xs text-slate-700">
+              Original approved leave:{' '}
+              <span className="font-mono font-semibold text-slate-900">
+                {selectedLeave.startDate} → {selectedLeave.endDate} ({selectedLeave.deductibleUnits.toFixed(2)}d)
+              </span>
+              . Your original dates remain intact until your approver approves the modification.
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <Label>Proposed Start Date</Label>
+                <Input
+                  type="date"
+                  value={modForm.startDate}
+                  onChange={(e) => setModForm({ ...modForm, startDate: e.target.value })}
+                />
+              </div>
+              <div>
+                <Label>Proposed End Date</Label>
+                <Input
+                  type="date"
+                  value={modForm.endDate}
+                  onChange={(e) => setModForm({ ...modForm, endDate: e.target.value })}
+                />
+              </div>
+              <div>
+                <Label>Start Session</Label>
+                <Select
+                  value={modForm.startHalf}
+                  onChange={(e) => setModForm({ ...modForm, startHalf: e.target.value })}
+                >
+                  {HALF_DAY_SESSIONS.map((s) => (
+                    <option key={s} value={s}>
+                      {s}
+                    </option>
+                  ))}
+                </Select>
+              </div>
+              <div>
+                <Label>End Session</Label>
+                <Select
+                  value={modForm.endHalf}
+                  onChange={(e) => setModForm({ ...modForm, endHalf: e.target.value })}
+                >
+                  {HALF_DAY_SESSIONS.map((s) => (
+                    <option key={s} value={s}>
+                      {s}
+                    </option>
+                  ))}
+                </Select>
+              </div>
+            </div>
+
+            {modPreviewError && (
+              <div className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-800">
+                {modPreviewError}
+              </div>
+            )}
+
+            {modPreview && (
+              <div className="rounded-lg border border-indigo-200 bg-indigo-50 px-3 py-2 text-xs text-indigo-900">
+                Projected calculation:{' '}
+                <strong className="font-mono">{modPreview.deductibleUnits.toFixed(2)} day(s)</strong> (working:{' '}
+                {modPreview.workingDays}, sandwich: {modPreview.sandwichDays})
+                {!modPreview.valid && modPreview.errors[0] && (
+                  <div className="mt-1 text-rose-700 font-medium">{modPreview.errors[0].message}</div>
+                )}
+              </div>
+            )}
+
+            <div>
+              <Label>Modification Reason *</Label>
+              <Textarea
+                rows={3}
+                placeholder="Explain why the approved dates need to change..."
+                value={changeReason}
+                onChange={(e) => setChangeReason(e.target.value)}
+              />
+            </div>
+
+            <div className="flex justify-end gap-2">
+              <Button variant="outline" onClick={() => setChangeModal(null)}>
+                Cancel
+              </Button>
+              <Button
+                disabled={modifyMutation.isPending || changeReason.trim().length < 3 || (modPreview ? !modPreview.valid : false)}
+                onClick={() => modifyMutation.mutate({ leaveId: selectedLeave.id })}
+              >
+                {modifyMutation.isPending ? 'Submitting...' : 'Submit Modification Request'}
+              </Button>
+            </div>
           </div>
         )}
       </Modal>

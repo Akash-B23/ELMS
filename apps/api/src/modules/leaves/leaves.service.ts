@@ -1,7 +1,16 @@
 import { randomBytes } from 'node:crypto';
-import { DataScope, LeaveApplicationStatus, Prisma } from '@prisma/client';
+import {
+  ApprovalAssignmentStatus,
+  ApproverType,
+  DataScope,
+  LeaveApplicationStatus,
+  LeaveChangeRequestStatus,
+  LedgerTxType,
+  Prisma,
+} from '@prisma/client';
 import {
   ERROR_CODES,
+  NOTIFICATION_EVENTS,
   PERMISSIONS,
   TERMINAL_OR_INACTIVE_LEAVE_STATUSES,
   type LeaveYearType,
@@ -25,19 +34,37 @@ import {
   calculateLeaveBreakdown,
   computeLeaveYearBounds,
   dateToIsoUtc,
+  getTodayIsoInTimezone,
   parseIsoDateParts,
 } from '../../engines/leave-calculation/index.js';
 import {
   ensureAndLockBalanceAccount,
+  postLedgerTransaction,
+  releaseReservedBalance,
   reserveBalanceOnSubmit,
+  reverseLeaveConsumption,
 } from '../../engines/balance-ledger/index.js';
-import { initializeWorkflowOnSubmit } from '../../engines/approval-workflow/index.js';
+import {
+  createAssignmentsForStepOrder,
+  initializeWorkflowOnSubmit,
+  resolveApproverUserIds,
+  resolveDelegatedApprover,
+  transitionLeaveStatus,
+  type WorkflowSnapshot,
+} from '../../engines/approval-workflow/index.js';
+import {
+  dispatchManyNotifications,
+  dispatchNotification,
+} from '../../engines/notification-engine/index.js';
 import type {
   calculatePreviewSchema,
+  cancelLeaveSchema,
   createLeaveCommentSchema,
   createLeaveSchema,
   listLeavesQuerySchema,
+  modifyLeaveSchema,
   updateDraftLeaveSchema,
+  withdrawLeaveSchema,
 } from './leaves.schema.js';
 
 type DbClient = Prisma.TransactionClient | typeof prisma;
@@ -58,6 +85,7 @@ const leaveDetailInclude = {
   employee: {
     select: {
       id: true,
+      userId: true,
       employeeId: true,
       legalName: true,
       preferredName: true,
@@ -128,6 +156,30 @@ const leaveDetailInclude = {
       },
     },
     orderBy: [{ stepOrder: 'asc' }, { createdAt: 'asc' }],
+  },
+  cancellationRequests: {
+    include: {
+      reviewedBy: {
+        select: {
+          id: true,
+          officialEmail: true,
+          employeeProfile: { select: { legalName: true } },
+        },
+      },
+    },
+    orderBy: { createdAt: 'desc' as const },
+  },
+  modificationRequests: {
+    include: {
+      reviewedBy: {
+        select: {
+          id: true,
+          officialEmail: true,
+          employeeProfile: { select: { legalName: true } },
+        },
+      },
+    },
+    orderBy: { createdAt: 'desc' as const },
   },
 } satisfies Prisma.LeaveApplicationInclude;
 
@@ -427,6 +479,7 @@ export async function calculatePreview(
     input.leaveTypeId,
     input.startDate,
     input.endDate,
+    input.excludeLeaveId,
   );
 
   const account = await prisma.leaveBalanceAccount.findUnique({
@@ -478,7 +531,7 @@ export async function createLeaveApplication(
 
   const employeeId = auth.employeeProfileId;
 
-  return prisma.$transaction(async (tx) => {
+  const txResult = await prisma.$transaction(async (tx) => {
     // Serialize concurrent submissions / idempotent retries for the same employee
     await tx.$executeRaw`
       SELECT id FROM employee_profiles
@@ -687,6 +740,12 @@ export async function createLeaveApplication(
 
     return { application: serializeLeave(full, false), replayed: false };
   });
+
+  if (!txResult.replayed && input.submitImmediately) {
+    await notifyAfterLeaveSubmitted(auth.organizationId, txResult.application);
+  }
+
+  return txResult;
 }
 
 export async function updateDraftLeave(
@@ -817,7 +876,7 @@ export async function submitDraftLeave(
   }
   const employeeId = auth.employeeProfileId;
 
-  return prisma.$transaction(async (tx) => {
+  const txResult = await prisma.$transaction(async (tx) => {
     await tx.$executeRaw`
       SELECT id FROM employee_profiles
       WHERE id = ${employeeId}::uuid AND organization_id = ${auth.organizationId}::uuid
@@ -1000,6 +1059,12 @@ export async function submitDraftLeave(
 
     return { application: serializeLeave(full, false), replayed: false };
   });
+
+  if (!txResult.replayed) {
+    await notifyAfterLeaveSubmitted(auth.organizationId, txResult.application);
+  }
+
+  return txResult;
 }
 
 export async function listLeaves(
@@ -1216,4 +1281,1167 @@ export async function downloadLeaveAttachment(
     mimeType: attachment.mimeType,
     buffer,
   };
+}
+
+async function notifyAfterLeaveSubmitted(organizationId: string, application: any) {
+  const notifications: Parameters<typeof dispatchManyNotifications>[0] = [];
+
+  if (application?.employee?.userId && application?.employee?.officialEmail) {
+    notifications.push({
+      organizationId,
+      eventKey: NOTIFICATION_EVENTS.LEAVE_SUBMITTED,
+      dedupeKey: `leave-submitted:${application.id}:${application.employee.userId}`,
+      recipient: {
+        userId: application.employee.userId,
+        email: application.employee.officialEmail,
+        name: application.employee.legalName,
+      },
+      variables: {
+        referenceNumber: application.referenceNumber,
+        leaveTypeName: application.leaveType?.name ?? 'Leave',
+        startDate: application.startDate,
+        endDate: application.endDate,
+        deductibleUnits: application.deductibleUnits,
+      },
+      entityType: 'leave_application',
+      entityId: application.id,
+    });
+  }
+
+  const pendingAssignments = (application?.assignments ?? []).filter(
+    (a: any) => a.status === ApprovalAssignmentStatus.PENDING && a.assignedApprover?.id,
+  );
+  for (const assignment of pendingAssignments) {
+    notifications.push({
+      organizationId,
+      eventKey: NOTIFICATION_EVENTS.APPROVAL_REQUIRED,
+      dedupeKey: `approval-required:${assignment.id}:${assignment.assignedApprover.id}`,
+      recipient: {
+        userId: assignment.assignedApprover.id,
+        email: assignment.assignedApprover.officialEmail,
+        name:
+          assignment.assignedApprover.employeeProfile?.legalName ??
+          assignment.assignedApprover.officialEmail,
+      },
+      variables: {
+        referenceNumber: application.referenceNumber,
+        applicantName: application.employee?.legalName ?? 'Employee',
+        leaveTypeName: application.leaveType?.name ?? 'Leave',
+        startDate: application.startDate,
+        endDate: application.endDate,
+        deductibleUnits: application.deductibleUnits,
+      },
+      entityType: 'leave_application',
+      entityId: application.id,
+    });
+  }
+
+  await dispatchManyNotifications(notifications);
+}
+
+const WITHDRAWABLE_STATUSES: LeaveApplicationStatus[] = [
+  LeaveApplicationStatus.SUBMITTED,
+  LeaveApplicationStatus.PENDING_APPROVAL,
+  LeaveApplicationStatus.PENDING_MANAGER_APPROVAL,
+  LeaveApplicationStatus.PENDING_HR_REVIEW,
+  LeaveApplicationStatus.PENDING_ADDITIONAL_APPROVAL,
+  LeaveApplicationStatus.PARTIALLY_APPROVED,
+];
+
+export async function withdrawLeave(
+  auth: AuthContext,
+  leaveId: string,
+  input: z.infer<typeof withdrawLeaveSchema>,
+  idempotencyKey: string,
+  meta: { requestId?: string },
+) {
+  if (!auth.employeeProfileId) {
+    throw new BusinessRuleError('Authenticated user does not have an employee profile');
+  }
+  const employeeId = auth.employeeProfileId;
+
+  const txResult = await prisma.$transaction(async (tx) => {
+    await tx.$executeRaw`
+      SELECT id FROM leave_applications
+      WHERE id = ${leaveId}::uuid AND organization_id = ${auth.organizationId}::uuid
+      FOR UPDATE
+    `;
+
+    const leave = await tx.leaveApplication.findFirst({
+      where: { id: leaveId, organizationId: auth.organizationId },
+      include: {
+        employee: { select: { id: true, userId: true, legalName: true, officialEmail: true } },
+        leaveType: { select: { name: true } },
+        assignments: {
+          where: { status: ApprovalAssignmentStatus.PENDING },
+          include: {
+            assignedApprover: {
+              select: {
+                id: true,
+                officialEmail: true,
+                employeeProfile: { select: { legalName: true } },
+              },
+            },
+          },
+        },
+      },
+    });
+    if (!leave) throw new NotFoundError('Leave application not found');
+    if (leave.employeeId !== employeeId) {
+      throw new ForbiddenError('You can only withdraw your own leave application');
+    }
+
+    if (leave.status === LeaveApplicationStatus.WITHDRAWN) {
+      const full = await tx.leaveApplication.findUnique({
+        where: { id: leave.id },
+        include: leaveDetailInclude,
+      });
+      return { application: serializeLeave(full, false), replayed: true, pendingApprovers: [] };
+    }
+
+    if (!WITHDRAWABLE_STATUSES.includes(leave.status)) {
+      throw new ConflictError(
+        `Cannot withdraw leave application in status '${leave.status}'`,
+        ERROR_CODES.CONFLICT,
+      );
+    }
+
+    const pendingApprovers = leave.assignments.map((a) => ({
+      userId: a.assignedApprover.id,
+      email: a.assignedApprover.officialEmail,
+      name: a.assignedApprover.employeeProfile?.legalName ?? a.assignedApprover.officialEmail,
+    }));
+
+    const reasonText = input.reason?.trim() || 'Withdrawn by employee';
+    await transitionLeaveStatus(tx, {
+      organizationId: auth.organizationId,
+      leaveApplicationId: leave.id,
+      fromStatus: leave.status,
+      toStatus: LeaveApplicationStatus.WITHDRAWN,
+      actorId: auth.userId,
+      comment: reasonText,
+    });
+
+    await tx.approvalAssignment.updateMany({
+      where: {
+        organizationId: auth.organizationId,
+        leaveApplicationId: leave.id,
+        status: ApprovalAssignmentStatus.PENDING,
+      },
+      data: {
+        status: ApprovalAssignmentStatus.CANCELLED,
+        actedAt: new Date(),
+      },
+    });
+
+    const policySnapshot = (leave.policySnapshotJson ?? {}) as { pendingStrategy?: PendingStrategy };
+    if (policySnapshot.pendingStrategy === 'RESERVE_ON_SUBMIT') {
+      await releaseReservedBalance(tx, {
+        organizationId: auth.organizationId,
+        employeeId: leave.employeeId,
+        leaveTypeId: leave.leaveTypeId,
+        leaveYear: leave.leaveYear,
+        leaveApplicationId: leave.id,
+        amount: Number(leave.deductibleUnits),
+        idempotencyKey: `withdraw-release:${leave.id}:${idempotencyKey}`,
+        actorId: auth.userId,
+        reason: `Release reservation on withdrawal of ${leave.referenceNumber}`,
+      });
+    }
+
+    await recordAuditLog(tx, {
+      organizationId: auth.organizationId,
+      actorId: auth.userId,
+      action: 'LEAVE_APPLICATION_WITHDRAWN',
+      entityType: 'leave_application',
+      entityId: leave.id,
+      oldValues: { status: leave.status },
+      newValues: { status: LeaveApplicationStatus.WITHDRAWN },
+      reason: reasonText,
+      requestId: meta.requestId,
+    });
+
+    const full = await tx.leaveApplication.findUnique({
+      where: { id: leave.id },
+      include: leaveDetailInclude,
+    });
+
+    return {
+      application: serializeLeave(full, false),
+      replayed: false,
+      pendingApprovers,
+    };
+  });
+
+  if (!txResult.replayed && txResult.pendingApprovers.length > 0) {
+    await dispatchManyNotifications(
+      txResult.pendingApprovers.map((approver) => ({
+        organizationId: auth.organizationId,
+        eventKey: NOTIFICATION_EVENTS.LEAVE_WITHDRAWN,
+        dedupeKey: `leave-withdrawn:${txResult.application.id}:${approver.userId}`,
+        recipient: approver,
+        variables: {
+          referenceNumber: txResult.application.referenceNumber,
+          applicantName: txResult.application.employee.legalName,
+          startDate: txResult.application.startDate,
+          endDate: txResult.application.endDate,
+        },
+        entityType: 'leave_application',
+        entityId: txResult.application.id,
+      })),
+    );
+  }
+
+  return txResult.application;
+}
+
+export async function cancelLeave(
+  auth: AuthContext,
+  leaveId: string,
+  input: z.infer<typeof cancelLeaveSchema>,
+  idempotencyKey: string,
+  meta: { requestId?: string },
+) {
+  if (!auth.employeeProfileId) {
+    throw new BusinessRuleError('Authenticated user does not have an employee profile');
+  }
+  const employeeId = auth.employeeProfileId;
+
+  const txResult = await prisma.$transaction(async (tx) => {
+    await tx.$executeRaw`
+      SELECT id FROM leave_applications
+      WHERE id = ${leaveId}::uuid AND organization_id = ${auth.organizationId}::uuid
+      FOR UPDATE
+    `;
+
+    const leave = await tx.leaveApplication.findFirst({
+      where: { id: leaveId, organizationId: auth.organizationId },
+      include: {
+        employee: {
+          select: {
+            id: true,
+            userId: true,
+            legalName: true,
+            officialEmail: true,
+            departmentId: true,
+            locationId: true,
+            timezone: true,
+          },
+        },
+        leaveType: { select: { id: true, name: true } },
+      },
+    });
+    if (!leave) throw new NotFoundError('Leave application not found');
+    if (leave.employeeId !== employeeId) {
+      throw new ForbiddenError('You can only cancel your own leave application');
+    }
+
+    if (
+      leave.status === LeaveApplicationStatus.CANCELLED ||
+      leave.status === LeaveApplicationStatus.CANCELLATION_PENDING_APPROVAL
+    ) {
+      const full = await tx.leaveApplication.findUnique({
+        where: { id: leave.id },
+        include: leaveDetailInclude,
+      });
+      return {
+        application: serializeLeave(full, false),
+        replayed: true,
+        directCancelled: leave.status === LeaveApplicationStatus.CANCELLED,
+        notifyApproverIds: [] as string[],
+      };
+    }
+
+    if (leave.status !== LeaveApplicationStatus.APPROVED) {
+      throw new ConflictError(
+        `Only APPROVED leave applications can be cancelled (current status: '${leave.status}')`,
+        ERROR_CODES.CONFLICT,
+      );
+    }
+
+    const existingPendingCancel = await tx.leaveCancellationRequest.findFirst({
+      where: {
+        organizationId: auth.organizationId,
+        leaveApplicationId: leave.id,
+        status: LeaveChangeRequestStatus.PENDING,
+      },
+    });
+    if (existingPendingCancel) {
+      throw new ConflictError('A cancellation request is already pending for this leave');
+    }
+
+    const todayIso = getTodayIsoInTimezone(leave.timezone || leave.employee.timezone || 'UTC');
+    const startIso = dateToIsoUtc(leave.startDate);
+    const isFutureLeave = startIso > todayIso;
+    const directCancel = isFutureLeave && input.mode !== 'REQUEST_APPROVAL';
+
+    if (directCancel) {
+      await tx.leaveCancellationRequest.create({
+        data: {
+          organizationId: auth.organizationId,
+          leaveApplicationId: leave.id,
+          requestedById: auth.userId,
+          reason: input.reason,
+          status: LeaveChangeRequestStatus.APPROVED,
+          reviewedById: auth.userId,
+          reviewComment: 'Direct cancellation before leave start date',
+          reviewedAt: new Date(),
+        },
+      });
+
+      await transitionLeaveStatus(tx, {
+        organizationId: auth.organizationId,
+        leaveApplicationId: leave.id,
+        fromStatus: LeaveApplicationStatus.APPROVED,
+        toStatus: LeaveApplicationStatus.CANCELLED,
+        actorId: auth.userId,
+        comment: `Cancelled by employee: ${input.reason}`,
+      });
+
+      await reverseLeaveConsumption(tx, {
+        organizationId: auth.organizationId,
+        leaveApplicationId: leave.id,
+        actorId: auth.userId,
+        idempotencyKey: `direct-cancel:${leave.id}:${idempotencyKey}`,
+        reason: `Reversal on cancellation of ${leave.referenceNumber}: ${input.reason}`,
+      });
+
+      await recordAuditLog(tx, {
+        organizationId: auth.organizationId,
+        actorId: auth.userId,
+        action: 'LEAVE_APPLICATION_CANCELLED',
+        entityType: 'leave_application',
+        entityId: leave.id,
+        oldValues: { status: LeaveApplicationStatus.APPROVED },
+        newValues: { status: LeaveApplicationStatus.CANCELLED },
+        reason: input.reason,
+        requestId: meta.requestId,
+      });
+
+      const full = await tx.leaveApplication.findUnique({
+        where: { id: leave.id },
+        include: leaveDetailInclude,
+      });
+
+      return {
+        application: serializeLeave(full, false),
+        replayed: false,
+        directCancelled: true,
+        notifyApproverIds: [] as string[],
+      };
+    }
+
+    // Ongoing/past leave or approval-required mode: route for approval
+    await tx.leaveCancellationRequest.create({
+      data: {
+        organizationId: auth.organizationId,
+        leaveApplicationId: leave.id,
+        requestedById: auth.userId,
+        reason: input.reason,
+        status: LeaveChangeRequestStatus.PENDING,
+      },
+    });
+
+    await transitionLeaveStatus(tx, {
+      organizationId: auth.organizationId,
+      leaveApplicationId: leave.id,
+      fromStatus: LeaveApplicationStatus.APPROVED,
+      toStatus: LeaveApplicationStatus.CANCELLATION_REQUESTED,
+      actorId: auth.userId,
+      comment: `Cancellation requested: ${input.reason}`,
+    });
+
+    const workflowSnapshot = (leave.workflowSnapshotJson ?? { steps: [] }) as unknown as WorkflowSnapshot;
+    const orderedSteps = Array.from(
+      new Set((workflowSnapshot.steps ?? []).map((s) => s.stepOrder)),
+    ).sort((a, b) => a - b);
+    const firstStepOrder = orderedSteps[0] ?? 1;
+    const firstSteps = (workflowSnapshot.steps ?? []).filter((s) => s.stepOrder === firstStepOrder);
+
+    let assignments: Array<{ assignedApproverId: string }> = [];
+    if (firstSteps.length > 0) {
+      assignments = await createAssignmentsForStepOrder(tx, {
+        organizationId: auth.organizationId,
+        leaveApplicationId: leave.id,
+        leaveTypeId: leave.leaveTypeId,
+        applicant: leave.employee,
+        stepsForOrder: firstSteps,
+        stepOrder: firstStepOrder,
+        now: new Date(),
+      });
+    } else {
+      const fallbackApprovers = await resolveApproverUserIds(
+        tx,
+        auth.organizationId,
+        leave.employee,
+        ApproverType.REPORTING_MANAGER,
+        null,
+      );
+      const created = await tx.approvalAssignment.create({
+        data: {
+          organizationId: auth.organizationId,
+          leaveApplicationId: leave.id,
+          stepOrder: 1,
+          assignedApproverId: fallbackApprovers[0]!,
+          status: ApprovalAssignmentStatus.PENDING,
+        },
+      });
+      assignments = [created];
+    }
+
+    await transitionLeaveStatus(tx, {
+      organizationId: auth.organizationId,
+      leaveApplicationId: leave.id,
+      fromStatus: LeaveApplicationStatus.CANCELLATION_REQUESTED,
+      toStatus: LeaveApplicationStatus.CANCELLATION_PENDING_APPROVAL,
+      actorId: auth.userId,
+      approvalStep: firstStepOrder,
+      comment: 'Cancellation routed for approval',
+    });
+
+    await recordAuditLog(tx, {
+      organizationId: auth.organizationId,
+      actorId: auth.userId,
+      action: 'LEAVE_CANCELLATION_REQUESTED',
+      entityType: 'leave_application',
+      entityId: leave.id,
+      oldValues: { status: LeaveApplicationStatus.APPROVED },
+      newValues: { status: LeaveApplicationStatus.CANCELLATION_PENDING_APPROVAL },
+      reason: input.reason,
+      requestId: meta.requestId,
+    });
+
+    const full = await tx.leaveApplication.findUnique({
+      where: { id: leave.id },
+      include: leaveDetailInclude,
+    });
+
+    return {
+      application: serializeLeave(full, false),
+      replayed: false,
+      directCancelled: false,
+      notifyApproverIds: assignments.map((a) => a.assignedApproverId),
+    };
+  });
+
+  if (!txResult.replayed) {
+    if (txResult.directCancelled) {
+      await dispatchNotification({
+        organizationId: auth.organizationId,
+        eventKey: NOTIFICATION_EVENTS.LEAVE_CANCELLED,
+        dedupeKey: `leave-cancelled:${txResult.application.id}:${auth.userId}`,
+        recipient: {
+          userId: auth.userId,
+          email: txResult.application.employee.officialEmail,
+          name: txResult.application.employee.legalName,
+        },
+        variables: {
+          referenceNumber: txResult.application.referenceNumber,
+          leaveTypeName: txResult.application.leaveType.name,
+          startDate: txResult.application.startDate,
+          endDate: txResult.application.endDate,
+          reason: input.reason,
+        },
+        entityType: 'leave_application',
+        entityId: txResult.application.id,
+      });
+    } else if (txResult.notifyApproverIds.length > 0) {
+      const approvers = await prisma.user.findMany({
+        where: { id: { in: txResult.notifyApproverIds } },
+        select: {
+          id: true,
+          officialEmail: true,
+          employeeProfile: { select: { legalName: true } },
+        },
+      });
+      await dispatchManyNotifications(
+        approvers.map((u) => ({
+          organizationId: auth.organizationId,
+          eventKey: NOTIFICATION_EVENTS.CANCELLATION_REQUESTED,
+          dedupeKey: `cancel-req:${txResult.application.id}:${u.id}:${Date.now()}`,
+          recipient: {
+            userId: u.id,
+            email: u.officialEmail,
+            name: u.employeeProfile?.legalName ?? u.officialEmail,
+          },
+          variables: {
+            referenceNumber: txResult.application.referenceNumber,
+            applicantName: txResult.application.employee.legalName,
+            startDate: txResult.application.startDate,
+            endDate: txResult.application.endDate,
+            reason: input.reason,
+          },
+          entityType: 'leave_application',
+          entityId: txResult.application.id,
+        })),
+      );
+    }
+  }
+
+  return txResult.application;
+}
+
+export async function requestLeaveModification(
+  auth: AuthContext,
+  leaveId: string,
+  input: z.infer<typeof modifyLeaveSchema>,
+  meta: { requestId?: string },
+) {
+  if (!auth.employeeProfileId) {
+    throw new BusinessRuleError('Authenticated user does not have an employee profile');
+  }
+  const employeeId = auth.employeeProfileId;
+
+  const txResult = await prisma.$transaction(async (tx) => {
+    await tx.$executeRaw`
+      SELECT id FROM leave_applications
+      WHERE id = ${leaveId}::uuid AND organization_id = ${auth.organizationId}::uuid
+      FOR UPDATE
+    `;
+
+    const leave = await tx.leaveApplication.findFirst({
+      where: { id: leaveId, organizationId: auth.organizationId },
+      include: {
+        days: { orderBy: { date: 'asc' } },
+        leaveType: { select: { id: true, name: true, code: true } },
+        employee: {
+          select: {
+            id: true,
+            userId: true,
+            legalName: true,
+            officialEmail: true,
+            departmentId: true,
+            locationId: true,
+          },
+        },
+      },
+    });
+    if (!leave) throw new NotFoundError('Leave application not found');
+    if (leave.employeeId !== employeeId) {
+      throw new ForbiddenError('You can only request modifications on your own leave applications');
+    }
+    if (leave.status !== LeaveApplicationStatus.APPROVED) {
+      throw new ConflictError(
+        `Only APPROVED leave applications can be modified (current status: '${leave.status}')`,
+        ERROR_CODES.CONFLICT,
+      );
+    }
+
+    const existingPendingMod = await tx.leaveModificationRequest.findFirst({
+      where: {
+        organizationId: auth.organizationId,
+        leaveApplicationId: leave.id,
+        status: LeaveChangeRequestStatus.PENDING,
+      },
+    });
+    if (existingPendingMod) {
+      throw new ConflictError('A modification request is already pending for this leave application');
+    }
+
+    const targetLeaveTypeId = input.leaveTypeId ?? leave.leaveTypeId;
+    const ctx = await resolveCalculationContext(
+      tx,
+      auth.organizationId,
+      employeeId,
+      targetLeaveTypeId,
+      input.startDate,
+      input.endDate,
+      leave.id,
+    );
+
+    const account = await ensureAndLockBalanceAccount(
+      tx,
+      auth.organizationId,
+      employeeId,
+      ctx.leaveType.id,
+      ctx.leaveYear,
+    );
+
+    // When modifying the same leave type & year, current approved deduction will be reversed first
+    const refundableUnits =
+      ctx.leaveType.id === leave.leaveTypeId && ctx.leaveYear === leave.leaveYear
+        ? Number(leave.deductibleUnits)
+        : 0;
+
+    const calc = runCalculationFromContext(ctx, {
+      startDate: input.startDate,
+      endDate: input.endDate,
+      startHalf: input.startHalf,
+      endHalf: input.endHalf,
+      startTime: input.startTime,
+      endTime: input.endTime,
+      currentAvailableBalance: account.availableBalance + refundableUnits,
+      hasAttachment: true,
+    });
+
+    if (!calc.valid) {
+      throw new BusinessRuleError(calc.errors[0]?.message ?? 'Proposed leave dates failed validation', {
+        errors: calc.errors,
+      });
+    }
+
+    const originalSnapshotJson = {
+      leaveTypeId: leave.leaveTypeId,
+      leaveTypeName: leave.leaveType.name,
+      leaveYear: leave.leaveYear,
+      startDate: dateToIsoUtc(leave.startDate),
+      endDate: dateToIsoUtc(leave.endDate),
+      startHalf: leave.startHalf,
+      endHalf: leave.endHalf,
+      startTime: leave.startTime,
+      endTime: leave.endTime,
+      calendarDays: leave.calendarDays,
+      workingDays: Number(leave.workingDays),
+      weekendDays: leave.weekendDays,
+      holidayDays: leave.holidayDays,
+      sandwichDays: leave.sandwichDays,
+      requestedUnits: Number(leave.requestedUnits),
+      deductibleUnits: Number(leave.deductibleUnits),
+      days: leave.days.map((d) => ({
+        date: dateToIsoUtc(d.date),
+        dayType: d.dayType,
+        unitValue: Number(d.unitValue),
+        isHalfDay: d.isHalfDay,
+        hours: d.hours !== null ? Number(d.hours) : null,
+      })),
+    };
+
+    const proposedChangesJson = {
+      leaveTypeId: ctx.leaveType.id,
+      leaveTypeName: ctx.leaveType.name,
+      policyVersionId: ctx.activeVersion.id,
+      leaveYear: calc.leaveYear,
+      timezone: calc.timezone,
+      startDate: input.startDate,
+      endDate: input.endDate,
+      startHalf: input.startHalf,
+      endHalf: input.endHalf,
+      startTime: input.startTime ?? null,
+      endTime: input.endTime ?? null,
+      calendarDays: calc.calendarDays,
+      workingDays: calc.workingDays,
+      weekendDays: calc.weekendDays,
+      holidayDays: calc.holidayDays,
+      sandwichDays: calc.sandwichDays,
+      requestedUnits: calc.requestedUnits,
+      deductibleUnits: calc.deductibleUnits,
+      handoverNotes: input.handoverNotes !== undefined ? input.handoverNotes : leave.handoverNotes,
+      contactDetails: input.contactDetails !== undefined ? input.contactDetails : leave.contactDetails,
+      days: calc.days,
+    };
+
+    const modReq = await tx.leaveModificationRequest.create({
+      data: {
+        organizationId: auth.organizationId,
+        leaveApplicationId: leave.id,
+        requestedById: auth.userId,
+        originalSnapshotJson: originalSnapshotJson as unknown as Prisma.InputJsonValue,
+        proposedChangesJson: proposedChangesJson as unknown as Prisma.InputJsonValue,
+        reason: input.reason,
+        status: LeaveChangeRequestStatus.PENDING,
+      },
+    });
+
+    await tx.leaveApplicationHistory.create({
+      data: {
+        organizationId: auth.organizationId,
+        leaveApplicationId: leave.id,
+        fromStatus: leave.status,
+        toStatus: leave.status,
+        actorId: auth.userId,
+        comment: `Modification requested (${input.startDate} → ${input.endDate}, ${calc.deductibleUnits}d): ${input.reason}`,
+      },
+    });
+
+    await recordAuditLog(tx, {
+      organizationId: auth.organizationId,
+      actorId: auth.userId,
+      action: 'LEAVE_MODIFICATION_REQUESTED',
+      entityType: 'leave_modification_request',
+      entityId: modReq.id,
+      oldValues: originalSnapshotJson,
+      newValues: { leaveApplicationId: leave.id, proposed: proposedChangesJson },
+      reason: input.reason,
+      requestId: meta.requestId,
+    });
+
+    // Determine approver(s) from workflow snapshot step 1 for notification
+    const workflowSnapshot = (leave.workflowSnapshotJson ?? { steps: [] }) as unknown as WorkflowSnapshot;
+    const firstStep = workflowSnapshot.steps?.[0];
+    let approverUserIds = await resolveApproverUserIds(
+      tx,
+      auth.organizationId,
+      leave.employee,
+      firstStep?.approverType ?? 'REPORTING_MANAGER',
+      firstStep?.approverRefId ?? null,
+    );
+    const delegatedIds: string[] = [];
+    for (const uid of approverUserIds) {
+      const del = await resolveDelegatedApprover(
+        tx,
+        auth.organizationId,
+        uid,
+        leave.employee.userId,
+        ctx.leaveType.id,
+      );
+      delegatedIds.push(del.assignedApproverId);
+    }
+
+    return {
+      modReq,
+      referenceNumber: leave.referenceNumber,
+      applicantName: leave.employee.legalName,
+      proposedStartDate: input.startDate,
+      proposedEndDate: input.endDate,
+      proposedUnits: calc.deductibleUnits,
+      notifyUserIds: Array.from(new Set(delegatedIds)),
+    };
+  });
+
+  if (txResult.notifyUserIds.length > 0) {
+    const approvers = await prisma.user.findMany({
+      where: { id: { in: txResult.notifyUserIds } },
+      select: {
+        id: true,
+        officialEmail: true,
+        employeeProfile: { select: { legalName: true } },
+      },
+    });
+    await dispatchManyNotifications(
+      approvers.map((u) => ({
+        organizationId: auth.organizationId,
+        eventKey: NOTIFICATION_EVENTS.MODIFICATION_REQUESTED,
+        dedupeKey: `mod-req:${txResult.modReq.id}:${u.id}`,
+        recipient: {
+          userId: u.id,
+          email: u.officialEmail,
+          name: u.employeeProfile?.legalName ?? u.officialEmail,
+        },
+        variables: {
+          referenceNumber: txResult.referenceNumber,
+          applicantName: txResult.applicantName,
+          proposedStartDate: txResult.proposedStartDate,
+          proposedEndDate: txResult.proposedEndDate,
+          proposedUnits: txResult.proposedUnits,
+          reason: input.reason,
+        },
+        entityType: 'leave_application',
+        entityId: leaveId,
+      })),
+    );
+  }
+
+  return txResult.modReq;
+}
+
+export async function listPendingModificationRequests(auth: AuthContext, scope: DataScope) {
+  const effectiveScope = scope === DataScope.SELF ? DataScope.TEAM : scope;
+  const scopeFilter = buildEmployeeScopeFilter(auth, effectiveScope);
+
+  const items = await prisma.leaveModificationRequest.findMany({
+    where: {
+      organizationId: auth.organizationId,
+      status: LeaveChangeRequestStatus.PENDING,
+      leaveApplication: {
+        employee: {
+          AND: [
+            scopeFilter,
+            ...(auth.employeeProfileId ? [{ id: { not: auth.employeeProfileId } }] : []),
+          ],
+        },
+      },
+    },
+    include: {
+      leaveApplication: {
+        include: {
+          leaveType: { select: { id: true, code: true, name: true, displayColor: true } },
+          employee: {
+            select: {
+              id: true,
+              employeeId: true,
+              legalName: true,
+              officialEmail: true,
+              department: { select: { name: true, code: true } },
+            },
+          },
+        },
+      },
+    },
+    orderBy: { createdAt: 'desc' },
+  });
+
+  return items;
+}
+
+export async function approveModificationRequest(
+  auth: AuthContext,
+  scope: DataScope,
+  requestId: string,
+  comment: string | undefined,
+  idempotencyKey: string,
+  meta: { requestId?: string },
+) {
+  const txResult = await prisma.$transaction(async (tx) => {
+    const locked = await tx.$queryRaw<Array<{ id: string }>>`
+      SELECT id FROM leave_modification_requests
+      WHERE id = ${requestId}::uuid AND organization_id = ${auth.organizationId}::uuid
+      FOR UPDATE
+    `;
+    if (locked.length === 0) {
+      throw new NotFoundError('Modification request not found');
+    }
+
+    const modReq = await tx.leaveModificationRequest.findUniqueOrThrow({
+      where: { id: requestId },
+      include: {
+        leaveApplication: {
+          include: {
+            employee: {
+              select: {
+                id: true,
+                userId: true,
+                legalName: true,
+                officialEmail: true,
+                departmentId: true,
+                locationId: true,
+              },
+            },
+          },
+        },
+      },
+    });
+
+    if (modReq.status === LeaveChangeRequestStatus.APPROVED) {
+      return {
+        replayed: true,
+        modReq,
+        leave: modReq.leaveApplication,
+      };
+    }
+
+    if (modReq.status !== LeaveChangeRequestStatus.PENDING) {
+      throw new ConflictError(`Modification request has already been processed (${modReq.status})`);
+    }
+
+    const leave = modReq.leaveApplication;
+    if (leave.employee.userId === auth.userId) {
+      throw new ForbiddenError('Self-approval of your own modification request is prohibited');
+    }
+
+    // Enforce scope unless ORG scope
+    if (scope !== DataScope.ORGANIZATION) {
+      const allowed = await tx.employeeProfile.findFirst({
+        where: {
+          id: leave.employee.id,
+          organizationId: auth.organizationId,
+          AND: [buildEmployeeScopeFilter(auth, scope === DataScope.SELF ? DataScope.TEAM : scope)],
+        },
+        select: { id: true },
+      });
+      if (!allowed) {
+        throw new ForbiddenError('Access denied outside your authorized approval scope');
+      }
+    }
+
+    await tx.$executeRaw`
+      SELECT id FROM leave_applications
+      WHERE id = ${leave.id}::uuid AND organization_id = ${auth.organizationId}::uuid
+      FOR UPDATE
+    `;
+
+    const proposed = modReq.proposedChangesJson as {
+      leaveTypeId: string;
+      leaveTypeName: string;
+      policyVersionId: string;
+      leaveYear: number;
+      timezone: string;
+      startDate: string;
+      endDate: string;
+      startHalf: any;
+      endHalf: any;
+      startTime: string | null;
+      endTime: string | null;
+      calendarDays: number;
+      workingDays: number;
+      weekendDays: number;
+      holidayDays: number;
+      sandwichDays: number;
+      requestedUnits: number;
+      deductibleUnits: number;
+      handoverNotes: string | null;
+      contactDetails: string | null;
+      days: Array<{
+        date: string;
+        dayType: any;
+        unitValue: number;
+        isHalfDay: boolean;
+        hours: number | null;
+      }>;
+    };
+
+    // Re-check date overlap excluding self before committing modification
+    const overlap = await tx.leaveApplication.findFirst({
+      where: {
+        organizationId: auth.organizationId,
+        employeeId: leave.employeeId,
+        id: { not: leave.id },
+        status: { notIn: [...TERMINAL_OR_INACTIVE_LEAVE_STATUSES] as LeaveApplicationStatus[] },
+        startDate: { lte: new Date(`${proposed.endDate}T00:00:00.000Z`) },
+        endDate: { gte: new Date(`${proposed.startDate}T00:00:00.000Z`) },
+      },
+      select: { referenceNumber: true },
+    });
+    if (overlap) {
+      throw new ConflictError(
+        `Proposed modification overlaps with existing leave ${overlap.referenceNumber}`,
+      );
+    }
+
+    // 1. Reverse old CONSUME transaction(s)
+    await reverseLeaveConsumption(tx, {
+      organizationId: auth.organizationId,
+      leaveApplicationId: leave.id,
+      actorId: auth.userId,
+      idempotencyKey: `mod-approve-reverse:${modReq.id}:${idempotencyKey}`,
+      reason: `Reversal for approved modification of ${leave.referenceNumber}`,
+    });
+
+    // 2. Replace day breakdown and update leave application with proposed calculation
+    await tx.leaveApplicationDay.deleteMany({ where: { leaveApplicationId: leave.id } });
+
+    const updatedLeave = await tx.leaveApplication.update({
+      where: { id: leave.id },
+      data: {
+        leaveTypeId: proposed.leaveTypeId,
+        policyVersionId: proposed.policyVersionId,
+        leaveYear: proposed.leaveYear,
+        timezone: proposed.timezone,
+        startDate: new Date(`${proposed.startDate}T00:00:00.000Z`),
+        endDate: new Date(`${proposed.endDate}T00:00:00.000Z`),
+        startHalf: proposed.startHalf,
+        endHalf: proposed.endHalf,
+        startTime: proposed.startTime,
+        endTime: proposed.endTime,
+        calendarDays: proposed.calendarDays,
+        workingDays: proposed.workingDays,
+        weekendDays: proposed.weekendDays,
+        holidayDays: proposed.holidayDays,
+        sandwichDays: proposed.sandwichDays,
+        requestedUnits: proposed.requestedUnits,
+        deductibleUnits: proposed.deductibleUnits,
+        handoverNotes: proposed.handoverNotes,
+        contactDetails: proposed.contactDetails,
+        days: {
+          create: proposed.days.map((d) => ({
+            date: new Date(`${d.date}T00:00:00.000Z`),
+            dayType: d.dayType,
+            unitValue: d.unitValue,
+            isHalfDay: d.isHalfDay,
+            hours: d.hours,
+          })),
+        },
+      },
+    });
+
+    // 3. Post new CONSUME ledger entry under lock
+    const policySnapshot = (leave.policySnapshotJson ?? {}) as { maxNegativeBalance?: number };
+    if (proposed.deductibleUnits > 0) {
+      await postLedgerTransaction(tx, {
+        organizationId: auth.organizationId,
+        employeeId: leave.employeeId,
+        leaveTypeId: proposed.leaveTypeId,
+        leaveYear: proposed.leaveYear,
+        leaveApplicationId: leave.id,
+        txType: LedgerTxType.CONSUME,
+        amount: proposed.deductibleUnits,
+        idempotencyKey: `mod-approve-consume:${modReq.id}:${idempotencyKey}`,
+        reason: `Consume balance for modified leave ${leave.referenceNumber}`,
+        actorId: auth.userId,
+        maxNegativeBalance: Number(policySnapshot.maxNegativeBalance ?? 0),
+      });
+    }
+
+    const cleanComment = comment?.trim() || null;
+    const updatedMod = await tx.leaveModificationRequest.update({
+      where: { id: modReq.id },
+      data: {
+        status: LeaveChangeRequestStatus.APPROVED,
+        reviewedById: auth.userId,
+        reviewComment: cleanComment,
+        reviewedAt: new Date(),
+      },
+    });
+
+    await tx.leaveApplicationHistory.create({
+      data: {
+        organizationId: auth.organizationId,
+        leaveApplicationId: leave.id,
+        fromStatus: leave.status,
+        toStatus: leave.status,
+        actorId: auth.userId,
+        comment: cleanComment
+          ? `Modification approved (${proposed.startDate} → ${proposed.endDate}): ${cleanComment}`
+          : `Modification approved (${proposed.startDate} → ${proposed.endDate})`,
+      },
+    });
+
+    await recordAuditLog(tx, {
+      organizationId: auth.organizationId,
+      actorId: auth.userId,
+      action: 'LEAVE_MODIFICATION_APPROVED',
+      entityType: 'leave_modification_request',
+      entityId: modReq.id,
+      oldValues: modReq.originalSnapshotJson,
+      newValues: { leaveApplicationId: leave.id, proposed, comment: cleanComment },
+      reason: cleanComment,
+      requestId: meta.requestId,
+    });
+
+    return {
+      replayed: false,
+      modReq: updatedMod,
+      leave: {
+        ...updatedLeave,
+        employee: leave.employee,
+      },
+      comment: cleanComment,
+    };
+  });
+
+  if (!txResult.replayed) {
+    await dispatchNotification({
+      organizationId: auth.organizationId,
+      eventKey: NOTIFICATION_EVENTS.MODIFICATION_DECISION,
+      dedupeKey: `mod-decision:${txResult.modReq.id}:approved`,
+      recipient: {
+        userId: txResult.leave.employee.userId,
+        email: txResult.leave.employee.officialEmail,
+        name: txResult.leave.employee.legalName,
+      },
+      variables: {
+        referenceNumber: txResult.leave.referenceNumber,
+        decision: 'approved',
+        comment: txResult.comment ?? 'Dates and balance ledger have been updated.',
+      },
+      entityType: 'leave_application',
+      entityId: txResult.leave.id,
+    });
+  }
+
+  return txResult.modReq;
+}
+
+export async function rejectModificationRequest(
+  auth: AuthContext,
+  scope: DataScope,
+  requestId: string,
+  reason: string,
+  meta: { requestId?: string },
+) {
+  const txResult = await prisma.$transaction(async (tx) => {
+    const locked = await tx.$queryRaw<Array<{ id: string }>>`
+      SELECT id FROM leave_modification_requests
+      WHERE id = ${requestId}::uuid AND organization_id = ${auth.organizationId}::uuid
+      FOR UPDATE
+    `;
+    if (locked.length === 0) {
+      throw new NotFoundError('Modification request not found');
+    }
+
+    const modReq = await tx.leaveModificationRequest.findUniqueOrThrow({
+      where: { id: requestId },
+      include: {
+        leaveApplication: {
+          include: {
+            employee: {
+              select: {
+                id: true,
+                userId: true,
+                legalName: true,
+                officialEmail: true,
+              },
+            },
+          },
+        },
+      },
+    });
+
+    if (modReq.status !== LeaveChangeRequestStatus.PENDING) {
+      throw new ConflictError(`Modification request has already been processed (${modReq.status})`);
+    }
+
+    const leave = modReq.leaveApplication;
+    if (leave.employee.userId === auth.userId) {
+      throw new ForbiddenError('Self-rejection of your own modification request is prohibited');
+    }
+
+    if (scope !== DataScope.ORGANIZATION) {
+      const allowed = await tx.employeeProfile.findFirst({
+        where: {
+          id: leave.employee.id,
+          organizationId: auth.organizationId,
+          AND: [buildEmployeeScopeFilter(auth, scope === DataScope.SELF ? DataScope.TEAM : scope)],
+        },
+        select: { id: true },
+      });
+      if (!allowed) {
+        throw new ForbiddenError('Access denied outside your authorized approval scope');
+      }
+    }
+
+    const cleanReason = reason.trim();
+    const updatedMod = await tx.leaveModificationRequest.update({
+      where: { id: modReq.id },
+      data: {
+        status: LeaveChangeRequestStatus.REJECTED,
+        reviewedById: auth.userId,
+        reviewComment: cleanReason,
+        reviewedAt: new Date(),
+      },
+    });
+
+    await tx.leaveApplicationHistory.create({
+      data: {
+        organizationId: auth.organizationId,
+        leaveApplicationId: leave.id,
+        fromStatus: leave.status,
+        toStatus: leave.status,
+        actorId: auth.userId,
+        comment: `Modification rejected: ${cleanReason}`,
+      },
+    });
+
+    await recordAuditLog(tx, {
+      organizationId: auth.organizationId,
+      actorId: auth.userId,
+      action: 'LEAVE_MODIFICATION_REJECTED',
+      entityType: 'leave_modification_request',
+      entityId: modReq.id,
+      newValues: { leaveApplicationId: leave.id, status: LeaveChangeRequestStatus.REJECTED },
+      reason: cleanReason,
+      requestId: meta.requestId,
+    });
+
+    return { modReq: updatedMod, leave, reason: cleanReason };
+  });
+
+  await dispatchNotification({
+    organizationId: auth.organizationId,
+    eventKey: NOTIFICATION_EVENTS.MODIFICATION_DECISION,
+    dedupeKey: `mod-decision:${txResult.modReq.id}:rejected`,
+    recipient: {
+      userId: txResult.leave.employee.userId,
+      email: txResult.leave.employee.officialEmail,
+      name: txResult.leave.employee.legalName,
+    },
+    variables: {
+      referenceNumber: txResult.leave.referenceNumber,
+      decision: 'rejected',
+      comment: txResult.reason,
+    },
+    entityType: 'leave_application',
+    entityId: txResult.leave.id,
+  });
+
+  return txResult.modReq;
 }

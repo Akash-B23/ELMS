@@ -2,7 +2,7 @@
 
 A secure, multi-tenant, policy-driven **Enterprise Leave Management System** built in **8 incremental phases** with **React, TypeScript, Node.js, Express, and PostgreSQL**.
 
-> **Status**: Pre-implementation specification, rules, skills, and phased roadmap ready. Application implementation begins in **Phase 1**.
+> **Status**: Phases 1–5 implemented (Foundation, Configuration, Leave & Ledger Engine, Approval Workflow Engine, and Employee Experience & Notification Engine).
 
 ## Tech Stack
 

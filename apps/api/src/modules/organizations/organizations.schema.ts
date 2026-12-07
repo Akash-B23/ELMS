@@ -29,6 +29,19 @@ export const updateOrgSettingsSchema = z.object({
   leaveYearStartMonth: z.number().int().min(1).max(12).optional(),
   pendingBalanceStrategy: z.enum(['RESERVE_ON_SUBMIT', 'DEDUCT_ON_APPROVAL']).optional(),
   dataRetentionDays: z.number().int().min(30).max(36500).optional(),
+  smtpConfigJson: z
+    .object({
+      provider: z.enum(['SMTP', 'SES_SMTP']).default('SMTP'),
+      host: z.string().trim().min(1).max(255),
+      port: z.number().int().min(1).max(65535),
+      secure: z.boolean().default(false),
+      user: z.string().trim().max(255).optional().default(''),
+      pass: z.string().max(500).optional(),
+      fromName: z.string().trim().min(1).max(160),
+      fromEmail: z.string().email(),
+    })
+    .nullable()
+    .optional(),
 });
 
 export const departmentBodySchema = z.object({

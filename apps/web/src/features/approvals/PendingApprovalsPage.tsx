@@ -115,6 +115,36 @@ interface ApproverUser {
   departmentName: string | null;
 }
 
+interface ModificationRequestItem {
+  id: string;
+  reason: string;
+  status: string;
+  createdAt: string;
+  originalSnapshotJson: {
+    startDate: string;
+    endDate: string;
+    deductibleUnits: number;
+    leaveTypeName: string;
+  };
+  proposedChangesJson: {
+    startDate: string;
+    endDate: string;
+    deductibleUnits: number;
+    leaveTypeName: string;
+  };
+  leaveApplication: {
+    id: string;
+    referenceNumber: string;
+    leaveType: { id: string; code: string; name: string; displayColor: string };
+    employee: {
+      id: string;
+      employeeId: string;
+      legalName: string;
+      department?: { name: string } | null;
+    };
+  };
+}
+
 function formatDueText(dueAt: string | null, isOverdue: boolean) {
   if (!dueAt) return 'No SLA';
   const diffHours = Math.round((new Date(dueAt).getTime() - Date.now()) / 3_600_000);
@@ -127,7 +157,7 @@ export function PendingApprovalsPage() {
   const queryClient = useQueryClient();
   const canReassign = hasPermission(PERMISSIONS.LEAVE_REASSIGN_APPROVAL);
 
-  const [tab, setTab] = useState<'pending' | 'history'>('pending');
+  const [tab, setTab] = useState<'pending' | 'modifications' | 'history'>('pending');
   const [page, setPage] = useState(1);
   const [search, setSearch] = useState('');
   const [includeAll, setIncludeAll] = useState(false);
@@ -136,6 +166,8 @@ export function PendingApprovalsPage() {
   const [modalMode, setModalMode] = useState<'detail' | 'approve' | 'reject' | 'request-info' | 'reassign'>('detail');
   const [commentText, setCommentText] = useState('');
   const [newApproverUserId, setNewApproverUserId] = useState('');
+  const [modRejectTarget, setModRejectTarget] = useState<ModificationRequestItem | null>(null);
+  const [modRejectReason, setModRejectReason] = useState('');
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; msg: string } | null>(null);
 
   const pendingQuery = useQuery({
@@ -163,6 +195,47 @@ export function PendingApprovalsPage() {
         ...(search ? { search } : {}),
       });
       return apiFetch<ApprovalHistoryItem[]>(`/approvals/history?${params.toString()}`);
+    },
+  });
+
+  const modificationsQuery = useQuery({
+    queryKey: ['approvals', 'modifications'],
+    enabled: tab === 'modifications',
+    queryFn: async () => (await apiFetch<ModificationRequestItem[]>('/approvals/modifications')).data,
+  });
+
+  const modDecisionMutation = useMutation({
+    mutationFn: async ({
+      requestId,
+      mode,
+      reason,
+    }: {
+      requestId: string;
+      mode: 'approve' | 'reject';
+      reason?: string;
+    }) =>
+      apiFetch(`/approvals/modifications/${requestId}/${mode}`, {
+        method: 'POST',
+        headers: { 'Idempotency-Key': crypto.randomUUID() },
+        body: JSON.stringify(mode === 'reject' ? { reason } : {}),
+      }),
+    onSuccess: async (_, vars) => {
+      setModRejectTarget(null);
+      setModRejectReason('');
+      setFeedback({
+        type: 'ok',
+        msg:
+          vars.mode === 'approve'
+            ? 'Modification approved: leave dates and balance ledger updated atomically.'
+            : 'Modification request rejected; original approved leave preserved.',
+      });
+      await refreshApprovals();
+    },
+    onError: (err) => {
+      setFeedback({
+        type: 'err',
+        msg: err instanceof ApiClientError ? err.message : 'Unable to process modification request',
+      });
     },
   });
 
@@ -298,6 +371,16 @@ export function PendingApprovalsPage() {
             Pending Queue
           </Button>
           <Button
+            variant={tab === 'modifications' ? 'primary' : 'outline'}
+            size="sm"
+            onClick={() => {
+              setTab('modifications');
+              setPage(1);
+            }}
+          >
+            Modifications
+          </Button>
+          <Button
             variant={tab === 'history' ? 'primary' : 'outline'}
             size="sm"
             onClick={() => {
@@ -395,6 +478,11 @@ export function PendingApprovalsPage() {
                             <div className="font-mono text-xs font-semibold text-slate-900">
                               {lv.referenceNumber}
                             </div>
+                            {lv.status === 'CANCELLATION_PENDING_APPROVAL' && (
+                              <Badge tone="rose" className="mt-1">
+                                Cancellation Request
+                              </Badge>
+                            )}
                             {item.delegatedFrom && (
                               <Badge tone="indigo" className="mt-1">
                                 Delegated from{' '}
@@ -511,6 +599,137 @@ export function PendingApprovalsPage() {
               )}
             </>
           )}
+        </Card>
+      ) : tab === 'modifications' ? (
+        <Card className="overflow-hidden">
+          {modificationsQuery.isLoading ? (
+            <LoadingSkeleton rows={5} />
+          ) : modificationsQuery.isError ? (
+            <div className="p-4">
+              <ErrorState
+                message="Failed to load modification requests"
+                onRetry={() => void modificationsQuery.refetch()}
+              />
+            </div>
+          ) : (modificationsQuery.data ?? []).length === 0 ? (
+            <EmptyState
+              title="No pending modification requests"
+              description="Approved leave change requests from employees in your scope appear here."
+            />
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-sm">
+                <thead className="border-b border-slate-200 bg-slate-50 text-xs uppercase text-slate-500">
+                  <tr>
+                    <th className="px-4 py-3 font-medium">Reference</th>
+                    <th className="px-4 py-3 font-medium">Employee</th>
+                    <th className="px-4 py-3 font-medium">Original</th>
+                    <th className="px-4 py-3 font-medium">Proposed</th>
+                    <th className="px-4 py-3 font-medium">Reason</th>
+                    <th className="px-4 py-3 font-medium text-right">Actions</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-200">
+                  {(modificationsQuery.data ?? []).map((mr) => (
+                    <tr key={mr.id} className="hover:bg-slate-50 text-xs">
+                      <td className="px-4 py-3 font-mono font-semibold text-slate-900">
+                        {mr.leaveApplication.referenceNumber}
+                      </td>
+                      <td className="px-4 py-3">
+                        <div className="font-medium text-slate-900">{mr.leaveApplication.employee.legalName}</div>
+                        <div className="font-mono text-slate-400">{mr.leaveApplication.employee.employeeId}</div>
+                      </td>
+                      <td className="px-4 py-3 font-mono text-slate-600">
+                        <div>
+                          {mr.originalSnapshotJson.startDate} → {mr.originalSnapshotJson.endDate}
+                        </div>
+                        <div>{mr.originalSnapshotJson.deductibleUnits.toFixed(2)} d</div>
+                      </td>
+                      <td className="px-4 py-3 font-mono text-indigo-700 font-semibold">
+                        <div>
+                          {mr.proposedChangesJson.startDate} → {mr.proposedChangesJson.endDate}
+                        </div>
+                        <div>{mr.proposedChangesJson.deductibleUnits.toFixed(2)} d</div>
+                      </td>
+                      <td className="px-4 py-3 text-slate-700 max-w-xs">{mr.reason}</td>
+                      <td className="px-4 py-3 text-right">
+                        <div className="inline-flex gap-1.5">
+                          <Button
+                            size="sm"
+                            variant="primary"
+                            disabled={modDecisionMutation.isPending}
+                            onClick={() =>
+                              modDecisionMutation.mutate({ requestId: mr.id, mode: 'approve' })
+                            }
+                          >
+                            <CheckCircle2 className="h-3.5 w-3.5" />
+                            Approve
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="danger"
+                            disabled={modDecisionMutation.isPending}
+                            onClick={() => {
+                              setModRejectTarget(mr);
+                              setModRejectReason('');
+                            }}
+                          >
+                            <XCircle className="h-3.5 w-3.5" />
+                            Reject
+                          </Button>
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+
+          <Modal
+            open={Boolean(modRejectTarget)}
+            title={`Reject Modification — ${modRejectTarget?.leaveApplication.referenceNumber ?? ''}`}
+            onClose={() => setModRejectTarget(null)}
+          >
+            {modRejectTarget && (
+              <div className="space-y-4 text-sm">
+                <p className="text-xs text-slate-600">
+                  Rejecting keeps the original approved dates (
+                  <span className="font-mono">
+                    {modRejectTarget.originalSnapshotJson.startDate} →{' '}
+                    {modRejectTarget.originalSnapshotJson.endDate}
+                  </span>
+                  ) intact.
+                </p>
+                <div>
+                  <Label>Rejection Reason *</Label>
+                  <Input
+                    placeholder="Reason for rejecting modification..."
+                    value={modRejectReason}
+                    onChange={(e) => setModRejectReason(e.target.value)}
+                  />
+                </div>
+                <div className="flex justify-end gap-2">
+                  <Button variant="outline" onClick={() => setModRejectTarget(null)}>
+                    Cancel
+                  </Button>
+                  <Button
+                    variant="danger"
+                    disabled={modDecisionMutation.isPending || modRejectReason.trim().length < 3}
+                    onClick={() =>
+                      modDecisionMutation.mutate({
+                        requestId: modRejectTarget.id,
+                        mode: 'reject',
+                        reason: modRejectReason.trim(),
+                      })
+                    }
+                  >
+                    Confirm Reject
+                  </Button>
+                </div>
+              </div>
+            )}
+          </Modal>
         </Card>
       ) : (
         <Card className="overflow-hidden">

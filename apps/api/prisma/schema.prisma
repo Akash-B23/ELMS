@@ -185,6 +185,24 @@ enum CommentVisibility {
   APPROVERS_HR
 }
 
+enum NotificationChannel {
+  EMAIL
+  IN_APP
+}
+
+enum EmailDeliveryStatus {
+  QUEUED
+  SENT
+  FAILED
+}
+
+enum LeaveChangeRequestStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  CANCELLED
+}
+
 model Organization {
   id              String    @id @default(uuid()) @db.Uuid
   name            String    @db.VarChar(160)
@@ -231,6 +249,12 @@ model Organization {
   approvalDelegations       ApprovalDelegation[]
   approvalEscalations       ApprovalEscalation[]
   scheduledJobs         ScheduledJob[]
+  leaveCancellationRequests LeaveCancellationRequest[]
+  leaveModificationRequests LeaveModificationRequest[]
+  notificationTemplates     NotificationTemplate[]
+  notifications             Notification[]
+  emailLogs                 EmailLog[]
+  notificationPreferences   NotificationPreference[]
 
   @@map("organizations")
 }
@@ -254,6 +278,7 @@ model OrganizationSettings {
   pendingBalanceStrategy  String   @default("RESERVE_ON_SUBMIT") @map("pending_balance_strategy") @db.VarChar(32)
   dataRetentionDays       Int      @default(2555) @map("data_retention_days")
   ssoConfigJson           Json?    @map("sso_config_json")
+  smtpConfigJson          Json?    @map("smtp_config_json")
   createdAt               DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt               DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
 
@@ -304,6 +329,12 @@ model User {
   delegationsCreated  ApprovalDelegation[]       @relation("DelegationCreatedBy")
   escalationsFrom     ApprovalEscalation[]       @relation("EscalatedFromUser")
   escalationsTo       ApprovalEscalation[]       @relation("EscalatedToUser")
+  cancellationRequestsRequested LeaveCancellationRequest[] @relation("CancellationRequestedBy")
+  cancellationRequestsReviewed  LeaveCancellationRequest[] @relation("CancellationReviewedBy")
+  modificationRequestsRequested LeaveModificationRequest[] @relation("ModificationRequestedBy")
+  modificationRequestsReviewed  LeaveModificationRequest[] @relation("ModificationReviewedBy")
+  notifications                 Notification[]
+  notificationPreferences       NotificationPreference[]
 
   @@unique([organizationId, officialEmail])
   @@unique([organizationId, employeeCodeLogin])
@@ -1010,6 +1041,8 @@ model LeaveApplication {
   assignments        ApprovalAssignment[]
   approvalActions    ApprovalAction[]
   escalations        ApprovalEscalation[]
+  cancellationRequests LeaveCancellationRequest[]
+  modificationRequests LeaveModificationRequest[]
 
   @@unique([organizationId, referenceNumber])
   @@unique([organizationId, idempotencyKey])
@@ -1239,4 +1272,134 @@ model ApprovalEscalation {
 
   @@index([organizationId, leaveApplicationId])
   @@map("approval_escalations")
+}
+
+// --- Phase 5: Cancellation/Modification Requests & Notification Engine ---
+
+model LeaveCancellationRequest {
+  id                 String                   @id @default(uuid()) @db.Uuid
+  organizationId     String                   @map("organization_id") @db.Uuid
+  leaveApplicationId String                   @map("leave_application_id") @db.Uuid
+  requestedById      String                   @map("requested_by") @db.Uuid
+  reason             String                   @db.VarChar(1000)
+  status             LeaveChangeRequestStatus @default(PENDING)
+  reviewedById       String?                  @map("reviewed_by") @db.Uuid
+  reviewComment      String?                  @map("review_comment") @db.VarChar(500)
+  reviewedAt         DateTime?                @map("reviewed_at") @db.Timestamptz(6)
+  createdAt          DateTime                 @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt          DateTime                 @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  organization     Organization     @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  leaveApplication LeaveApplication @relation(fields: [leaveApplicationId], references: [id], onDelete: Cascade)
+  requestedBy      User             @relation("CancellationRequestedBy", fields: [requestedById], references: [id], onDelete: Restrict)
+  reviewedBy       User?            @relation("CancellationReviewedBy", fields: [reviewedById], references: [id], onDelete: SetNull)
+
+  @@index([organizationId, leaveApplicationId, status])
+  @@map("leave_cancellation_requests")
+}
+
+model LeaveModificationRequest {
+  id                   String                   @id @default(uuid()) @db.Uuid
+  organizationId       String                   @map("organization_id") @db.Uuid
+  leaveApplicationId   String                   @map("leave_application_id") @db.Uuid
+  requestedById        String                   @map("requested_by") @db.Uuid
+  originalSnapshotJson Json                     @map("original_snapshot_json")
+  proposedChangesJson  Json                     @map("proposed_changes_json")
+  reason               String                   @db.VarChar(1000)
+  status               LeaveChangeRequestStatus @default(PENDING)
+  reviewedById         String?                  @map("reviewed_by") @db.Uuid
+  reviewComment        String?                  @map("review_comment") @db.VarChar(500)
+  reviewedAt           DateTime?                @map("reviewed_at") @db.Timestamptz(6)
+  createdAt            DateTime                 @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt            DateTime                 @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  organization     Organization     @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  leaveApplication LeaveApplication @relation(fields: [leaveApplicationId], references: [id], onDelete: Cascade)
+  requestedBy      User             @relation("ModificationRequestedBy", fields: [requestedById], references: [id], onDelete: Restrict)
+  reviewedBy       User?            @relation("ModificationReviewedBy", fields: [reviewedById], references: [id], onDelete: SetNull)
+
+  @@index([organizationId, leaveApplicationId, status])
+  @@map("leave_modification_requests")
+}
+
+model NotificationTemplate {
+  id              String              @id @default(uuid()) @db.Uuid
+  organizationId  String              @map("organization_id") @db.Uuid
+  eventKey        String              @map("event_key") @db.VarChar(80)
+  channel         NotificationChannel
+  subjectTemplate String              @map("subject_template") @db.VarChar(255)
+  bodyTemplate    String              @map("body_template") @db.Text
+  isMandatory     Boolean             @default(false) @map("is_mandatory")
+  isActive        Boolean             @default(true) @map("is_active")
+  createdAt       DateTime            @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt       DateTime            @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+
+  @@unique([organizationId, eventKey, channel])
+  @@index([organizationId, eventKey, isActive])
+  @@map("notification_templates")
+}
+
+model Notification {
+  id             String    @id @default(uuid()) @db.Uuid
+  organizationId String    @map("organization_id") @db.Uuid
+  userId         String    @map("user_id") @db.Uuid
+  eventKey       String    @map("event_key") @db.VarChar(80)
+  title          String    @db.VarChar(200)
+  body           String    @db.VarChar(2000)
+  entityType     String?   @map("entity_type") @db.VarChar(80)
+  entityId       String?   @map("entity_id") @db.VarChar(80)
+  metadataJson   Json?     @map("metadata_json")
+  isRead         Boolean   @default(false) @map("is_read")
+  readAt         DateTime? @map("read_at") @db.Timestamptz(6)
+  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  user         User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId, userId, isRead, createdAt(sort: Desc)])
+  @@index([organizationId, userId, createdAt(sort: Desc)])
+  @@map("notifications")
+}
+
+model EmailLog {
+  id                String              @id @default(uuid()) @db.Uuid
+  organizationId    String              @map("organization_id") @db.Uuid
+  recipientEmail    String              @map("recipient_email") @db.VarChar(255)
+  eventKey          String              @map("event_key") @db.VarChar(80)
+  dedupeKey         String              @map("dedupe_key") @db.VarChar(200)
+  subject           String              @db.VarChar(255)
+  bodyHtml          String?             @map("body_html") @db.Text
+  bodyText          String?             @map("body_text") @db.Text
+  status            EmailDeliveryStatus @default(QUEUED)
+  attempts          Int                 @default(0)
+  providerMessageId String?             @map("provider_message_id") @db.VarChar(255)
+  lastError         String?             @map("last_error") @db.VarChar(1000)
+  sentAt            DateTime?           @map("sent_at") @db.Timestamptz(6)
+  createdAt         DateTime            @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt         DateTime            @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+
+  @@unique([organizationId, dedupeKey])
+  @@index([organizationId, status, createdAt(sort: Desc)])
+  @@map("email_logs")
+}
+
+model NotificationPreference {
+  id             String   @id @default(uuid()) @db.Uuid
+  organizationId String   @map("organization_id") @db.Uuid
+  userId         String   @map("user_id") @db.Uuid
+  eventKey       String   @map("event_key") @db.VarChar(80)
+  emailEnabled   Boolean  @default(true) @map("email_enabled")
+  inAppEnabled   Boolean  @default(true) @map("in_app_enabled")
+  updatedAt      DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  user         User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([organizationId, userId, eventKey])
+  @@index([organizationId, userId])
+  @@map("notification_preferences")
 }

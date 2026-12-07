@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import type { NextFunction, Request, Response } from 'express';
 import { ERROR_CODES } from '@elms/shared';
 import { AppError } from '../../utils/errors.js';
@@ -5,15 +6,26 @@ import { sendSuccess } from '../../utils/response.js';
 import {
   addLeaveComment,
   calculatePreview,
+  cancelLeave,
   createLeaveApplication,
   downloadLeaveAttachment,
   getLeaveDetail,
   getLeaveHistory,
   listLeaves,
+  requestLeaveModification,
   submitDraftLeave,
   updateDraftLeave,
   uploadLeaveAttachment,
+  withdrawLeave,
 } from './leaves.service.js';
+
+function getOptionalIdempotencyKey(req: Request): string {
+  const raw = req.header('idempotency-key')?.trim();
+  if (raw && raw.length >= 8 && raw.length <= 180) {
+    return raw;
+  }
+  return randomUUID();
+}
 
 function getIdempotencyKey(req: Request): string {
   const key = req.header('idempotency-key')?.trim();
@@ -159,6 +171,49 @@ export async function downloadLeaveAttachmentController(
     res.setHeader('Content-Disposition', `attachment; filename="${fileName}"`);
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.send(buffer);
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function withdrawLeaveController(req: Request, res: Response, next: NextFunction) {
+  try {
+    const idempotencyKey = getOptionalIdempotencyKey(req);
+    const updated = await withdrawLeave(
+      req.auth!,
+      String(req.params.id),
+      req.body ?? {},
+      idempotencyKey,
+      { requestId: req.requestId },
+    );
+    sendSuccess(res, updated);
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function cancelLeaveController(req: Request, res: Response, next: NextFunction) {
+  try {
+    const idempotencyKey = getOptionalIdempotencyKey(req);
+    const updated = await cancelLeave(
+      req.auth!,
+      String(req.params.id),
+      req.body,
+      idempotencyKey,
+      { requestId: req.requestId },
+    );
+    sendSuccess(res, updated);
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function modifyLeaveController(req: Request, res: Response, next: NextFunction) {
+  try {
+    const modReq = await requestLeaveModification(req.auth!, String(req.params.id), req.body, {
+      requestId: req.requestId,
+    });
+    sendSuccess(res, modReq, 201);
   } catch (err) {
     next(err);
   }

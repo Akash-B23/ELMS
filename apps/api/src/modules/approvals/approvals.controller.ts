@@ -3,6 +3,11 @@ import { ERROR_CODES } from '@elms/shared';
 import { AppError } from '../../utils/errors.js';
 import { sendSuccess } from '../../utils/response.js';
 import * as approvalsService from './approvals.service.js';
+import {
+  approveModificationRequest,
+  listPendingModificationRequests,
+  rejectModificationRequest,
+} from '../leaves/leaves.service.js';
 
 function getIdempotencyKey(req: Request): string {
   const key = req.header('idempotency-key')?.trim();
@@ -232,6 +237,59 @@ export async function revokeDelegationController(
       req.auth!,
       req.requiredScope!,
       String(req.params.id),
+      { requestId: req.requestId },
+    );
+    sendSuccess(res, updated);
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function listPendingModificationsController(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+) {
+  try {
+    const items = await listPendingModificationRequests(req.auth!, req.requiredScope!);
+    sendSuccess(res, items);
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function approveModificationController(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+) {
+  try {
+    const idempotencyKey = getIdempotencyKey(req);
+    const updated = await approveModificationRequest(
+      req.auth!,
+      req.requiredScope!,
+      String(req.params.requestId),
+      req.body?.comment,
+      idempotencyKey,
+      { requestId: req.requestId },
+    );
+    sendSuccess(res, updated);
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function rejectModificationController(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+) {
+  try {
+    const updated = await rejectModificationRequest(
+      req.auth!,
+      req.requiredScope!,
+      String(req.params.requestId),
+      req.body.reason,
       { requestId: req.requestId },
     );
     sendSuccess(res, updated);

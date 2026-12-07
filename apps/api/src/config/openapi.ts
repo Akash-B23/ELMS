@@ -75,8 +75,42 @@ export const openApiSpec = {
     '/leaves/{id}/submit': {
       post: { summary: 'Submit draft leave application (Idempotency-Key required)', responses: { '200': { description: 'Submitted' } } },
     },
+    '/leaves/{id}/withdraw': {
+      post: { summary: 'Withdraw pending leave application and release reservation', responses: { '200': { description: 'Withdrawn' } } },
+    },
+    '/leaves/{id}/cancel': {
+      post: { summary: 'Cancel approved leave (direct before start or routed for approval) with ledger reversal', responses: { '200': { description: 'Cancelled or cancellation requested' } } },
+    },
+    '/leaves/{id}/modify': {
+      post: { summary: 'Submit modification request on approved leave preserving original snapshot', responses: { '201': { description: 'Modification requested' } } },
+    },
     '/leaves/{id}/attachments': {
       post: { summary: 'Upload private supporting attachment', responses: { '201': { description: 'Uploaded' } } },
+    },
+    '/dashboard/employee': {
+      get: { summary: 'Employee dashboard summary, balances, recent requests, and upcoming holidays', responses: { '200': { description: 'Dashboard data' } } },
+    },
+    '/calendars/personal': {
+      get: { summary: 'Personal monthly leave, work schedule, and holiday calendar', responses: { '200': { description: 'Personal calendar' } } },
+    },
+    '/notifications': {
+      get: { summary: 'Paginated in-app notifications', responses: { '200': { description: 'Notifications' } } },
+    },
+    '/notifications/unread-count': {
+      get: { summary: 'Unread notification count', responses: { '200': { description: 'Unread count' } } },
+    },
+    '/notifications/{id}/read': {
+      patch: { summary: 'Mark notification as read', responses: { '200': { description: 'Marked read' } } },
+    },
+    '/notifications/read-all': {
+      post: { summary: 'Mark all notifications as read', responses: { '200': { description: 'Marked all read' } } },
+    },
+    '/notifications/preferences': {
+      get: { summary: 'Get user notification channel preferences', responses: { '200': { description: 'Preferences' } } },
+      put: { summary: 'Update optional notification preferences (mandatory alerts locked on)', responses: { '200': { description: 'Updated' } } },
+    },
+    '/notifications/email-logs': {
+      get: { summary: 'Admin view of queued/sent/failed email delivery logs', responses: { '200': { description: 'Email logs' } } },
     },
     '/balances/me': {
       get: { summary: 'Get authenticated employee leave balances', responses: { '200': { description: 'Balances' } } },
