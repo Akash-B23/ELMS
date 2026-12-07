@@ -61,6 +61,8 @@ All endpoints are served under `/api/v1`, validated with Zod, documented with Op
 - `GET /employees/:id`, `PATCH /employees/:id`
 - `POST /employees/:id/transfer` — Effective-dated department/location/manager/policy transfer
 - `POST /employees/:id/offboard` — Set last working date, cancel/review future leaves, reassign approvals, calculate settlement, schedule auth deactivation
+- `GET /employees/:id/offboard-preview` — Preview future leaves, pending approvals, direct reports, and settlement summary
+- `POST /employees/jobs/offboard-deactivate` — Execute scheduled auth deactivation for employees past last working date
 - `POST /employees/:id/rehire` — Create new employment record without overwriting prior history
 - `GET /employees/:id/history`, `GET /employees/:id/balances`
 
@@ -100,17 +102,19 @@ All endpoints are served under `/api/v1`, validated with Zod, documented with Op
 - `GET/POST /approvals/delegations`, `PATCH/DELETE /approvals/delegations/:id`
 
 ### Balances & Adjustments (`/api/v1/balances`)
-- `GET /balances/me`, `GET /balances/employee/:employeeId`, `GET /balances/ledger`
+- `GET /balances/me`, `GET /balances/employee/:employeeId`, `GET /balances/ledger`, `GET /balances/adjustments`
 - `POST /balances/adjustments` — HR/Super Admin adjustment or reversal with mandatory reason
 - `POST /balances/jobs/accrual` — Trigger/verify idempotent accrual run (Admin)
 - `POST /balances/jobs/year-end` — Trigger carry-forward / expiry preview & execution (Admin)
+- `POST /balances/jobs/expiry` — Trigger mid-year carry-forward expiry preview & execution (Admin)
+- `GET/POST /balances/encashments`, `POST /balances/encashments/:id/approve`, `POST /balances/encashments/:id/reject`, `GET /balances/encashments/export` — Leave encashment workflow & payroll CSV export
 
 ### Dashboard, Calendars, Notifications, Reports, Imports & Audit
 - `GET /dashboard/employee` — Employee dashboard summary, balances, recent requests, upcoming leaves & holidays
 - `GET /calendars/personal`, `GET /calendars/team`, `GET /calendars/holidays`
 - `GET /notifications`, `GET /notifications/unread-count`, `PATCH /notifications/:id/read`, `POST /notifications/read-all`, `GET/PUT /notifications/preferences`, `GET/PUT /notifications/templates/:eventKey`, `GET /notifications/email-logs`
 - `GET /reports/utilization`, `/reports/department-summary`, `/reports/absence-trends`, `/reports/pending-approvals`, `/reports/encashment`, `POST /reports/export` (CSV/PDF)
-- `POST /imports/preview`, `POST /imports/confirm`, `GET /imports/:jobId`, `GET /imports/:jobId/errors`
+- `GET /imports`, `GET /imports/templates/:importType`, `GET /imports/export/employees`, `POST /imports/preview`, `POST /imports/confirm`, `GET /imports/:jobId`, `GET /imports/:jobId/errors`
 - `GET /audit-logs` (read-only, permission-restricted)
 - `GET/PATCH /admin/settings`
 - `GET /health` & `GET /health/ready` (DB + Redis readiness)

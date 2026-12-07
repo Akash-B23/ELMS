@@ -21,6 +21,8 @@ import { LeaveTypesPage } from './features/admin/LeaveTypesPage';
 import { CalendarsPage } from './features/admin/CalendarsPage';
 import { PoliciesPage } from './features/admin/PoliciesPage';
 import { WorkflowsPage } from './features/admin/WorkflowsPage';
+import { AdminBalancesPage } from './features/admin/AdminBalancesPage';
+import { BulkImportsPage } from './features/admin/BulkImportsPage';
 import { HolidayViewPage } from './features/calendars/HolidayViewPage';
 import { PersonalCalendarPage } from './features/calendars/PersonalCalendarPage';
 import { NotificationsPage } from './features/notifications/NotificationsPage';
@@ -181,6 +183,22 @@ export function App() {
                 element={
                   <ProtectedRoute permission={PERMISSIONS.EMPLOYEE_READ}>
                     <EmployeesPage />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="/admin/balances"
+                element={
+                  <ProtectedRoute permission={PERMISSIONS.BALANCE_ADJUST}>
+                    <AdminBalancesPage />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="/admin/imports"
+                element={
+                  <ProtectedRoute permission={PERMISSIONS.IMPORT_EXPORT_EXECUTE}>
+                    <BulkImportsPage />
                   </ProtectedRoute>
                 }
               />

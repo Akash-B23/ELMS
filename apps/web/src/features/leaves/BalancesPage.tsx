@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { PlayCircle, Wallet } from 'lucide-react';
+import { Banknote, PlayCircle, Wallet } from 'lucide-react';
 import { LEDGER_TX_TYPES, PERMISSIONS } from '@elms/shared';
 import { useAuth } from '../auth/AuthContext';
 import { ApiClientError, apiFetch } from '../../lib/api-client';
@@ -10,8 +10,12 @@ import {
   Card,
   EmptyState,
   ErrorState,
+  Input,
+  Label,
   LoadingSkeleton,
+  Modal,
   Select,
+  Textarea,
 } from '../../components/ui/primitives';
 
 interface BalanceAccountItem {
@@ -34,6 +38,11 @@ interface BalanceAccountItem {
     category: string;
     isPaid: boolean;
   };
+  policyRule?: {
+    encashmentEnabled?: boolean;
+    encashmentMinRetain?: number;
+    encashmentMaxDays?: number;
+  } | null;
 }
 
 interface BalancesResponse {
@@ -62,6 +71,33 @@ export function BalancesPage() {
   const [txTypeFilter, setTxTypeFilter] = useState('');
   const [page, setPage] = useState(1);
   const [accrualResult, setAccrualResult] = useState<string | null>(null);
+  const [encashTarget, setEncashTarget] = useState<BalanceAccountItem | null>(null);
+  const [encashDays, setEncashDays] = useState('1');
+  const [encashReason, setEncashReason] = useState('');
+  const [encashError, setEncashError] = useState<string | null>(null);
+
+  const encashMutation = useMutation({
+    mutationFn: async () =>
+      apiFetch('/balances/encashments', {
+        method: 'POST',
+        body: JSON.stringify({
+          leaveTypeId: encashTarget!.leaveTypeId,
+          leaveYear: Number(year),
+          daysRequested: Number(encashDays),
+          reason: encashReason,
+        }),
+      }),
+    onSuccess: async () => {
+      setEncashTarget(null);
+      setEncashReason('');
+      setEncashError(null);
+      setAccrualResult('Encashment request submitted for HR/Finance approval.');
+      await queryClient.invalidateQueries({ queryKey: ['my-balances'] });
+    },
+    onError: (err) => {
+      setEncashError(err instanceof ApiClientError ? err.message : 'Failed to request encashment');
+    },
+  });
 
   const balancesQuery = useQuery({
     queryKey: ['my-balances', year],
@@ -195,6 +231,24 @@ export function BalancesPage() {
                   <div className="font-mono font-semibold text-slate-800">{b.consumed.toFixed(2)}</div>
                 </div>
               </div>
+              {b.policyRule?.encashmentEnabled && b.availableBalance > (b.policyRule.encashmentMinRetain ?? 0) && (
+                <div className="mt-3 pt-2 border-t border-slate-100">
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    className="w-full"
+                    onClick={() => {
+                      setEncashTarget(b);
+                      setEncashDays('1');
+                      setEncashReason('');
+                      setEncashError(null);
+                    }}
+                  >
+                    <Banknote className="h-3.5 w-3.5" />
+                    Request Encashment
+                  </Button>
+                </div>
+              )}
             </Card>
           ))}
         </div>
@@ -316,6 +370,57 @@ export function BalancesPage() {
           </>
         )}
       </Card>
+
+      <Modal
+        open={Boolean(encashTarget)}
+        title={`Request Leave Encashment — ${encashTarget?.leaveType.name ?? ''}`}
+        onClose={() => setEncashTarget(null)}
+      >
+        {encashTarget && (
+          <div className="space-y-4">
+            {encashError && (
+              <div className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700">
+                {encashError}
+              </div>
+            )}
+            <div className="rounded-lg bg-slate-50 p-3 text-xs text-slate-600 space-y-1">
+              <div>Available Balance: <strong>{encashTarget.availableBalance.toFixed(2)}d</strong></div>
+              <div>Min Balance to Retain: <strong>{(encashTarget.policyRule?.encashmentMinRetain ?? 0).toFixed(2)}d</strong></div>
+              <div>Max Encashment Days: <strong>{(encashTarget.policyRule?.encashmentMaxDays ?? 0).toFixed(2)}d</strong></div>
+            </div>
+            <div>
+              <Label>Days to Encash</Label>
+              <Input
+                type="number"
+                step="0.5"
+                min="0.5"
+                value={encashDays}
+                onChange={(e) => setEncashDays(e.target.value)}
+              />
+            </div>
+            <div>
+              <Label>Reason</Label>
+              <Textarea
+                rows={3}
+                value={encashReason}
+                onChange={(e) => setEncashReason(e.target.value)}
+                placeholder="Year-end or eligible leave encashment request"
+              />
+            </div>
+            <div className="flex justify-end gap-2">
+              <Button variant="outline" onClick={() => setEncashTarget(null)}>
+                Cancel
+              </Button>
+              <Button
+                disabled={encashMutation.isPending || encashReason.trim().length < 3}
+                onClick={() => encashMutation.mutate()}
+              >
+                {encashMutation.isPending ? 'Submitting...' : 'Submit Encashment Request'}
+              </Button>
+            </div>
+          </div>
+        )}
+      </Modal>
     </div>
   );
 }

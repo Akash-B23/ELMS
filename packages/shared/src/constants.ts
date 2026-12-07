@@ -224,6 +224,8 @@ export const NOTIFICATION_EVENTS = {
   MODIFICATION_DECISION: 'MODIFICATION_DECISION',
   APPROVAL_ESCALATED: 'APPROVAL_ESCALATED',
   DELEGATION_UPDATED: 'DELEGATION_UPDATED',
+  BALANCE_ADJUSTED: 'BALANCE_ADJUSTED',
+  ENCASHMENT_DECISION: 'ENCASHMENT_DECISION',
   SECURITY_ALERT: 'SECURITY_ALERT',
 } as const;
 
@@ -236,6 +238,8 @@ export const MANDATORY_NOTIFICATION_EVENTS: NotificationEventKey[] = [
   NOTIFICATION_EVENTS.CANCELLATION_DECISION,
   NOTIFICATION_EVENTS.MODIFICATION_DECISION,
   NOTIFICATION_EVENTS.APPROVAL_ESCALATED,
+  NOTIFICATION_EVENTS.BALANCE_ADJUSTED,
+  NOTIFICATION_EVENTS.ENCASHMENT_DECISION,
   NOTIFICATION_EVENTS.SECURITY_ALERT,
 ];
 
@@ -329,4 +333,31 @@ export const NOTIFICATION_EVENT_CATALOG: Array<{
     description: 'Notice when approval authority is delegated to or from you.',
     isMandatory: false,
   },
+  {
+    eventKey: NOTIFICATION_EVENTS.BALANCE_ADJUSTED,
+    label: 'Balance Adjustments',
+    description: 'Notice when HR adjusts or reverses your leave balance.',
+    isMandatory: true,
+  },
+  {
+    eventKey: NOTIFICATION_EVENTS.ENCASHMENT_DECISION,
+    label: 'Encashment Decisions',
+    description: 'Outcome of leave encashment requests.',
+    isMandatory: true,
+  },
 ];
+
+export const LEAVE_ADJUSTMENT_TYPES = ['CREDIT', 'DEBIT', 'REVERSAL'] as const;
+export type LeaveAdjustmentType = (typeof LEAVE_ADJUSTMENT_TYPES)[number];
+
+export const ENCASHMENT_STATUSES = ['PENDING', 'APPROVED', 'REJECTED', 'CANCELLED', 'EXPORTED'] as const;
+export type EncashmentStatus = (typeof ENCASHMENT_STATUSES)[number];
+
+export const IMPORT_TYPES = ['EMPLOYEES', 'OPENING_BALANCES', 'HOLIDAYS', 'EMPLOYEE_UPDATES'] as const;
+export type ImportType = (typeof IMPORT_TYPES)[number];
+
+export const IMPORT_JOB_STATUSES = ['PREVIEWED', 'COMPLETED', 'PARTIALLY_COMPLETED', 'FAILED'] as const;
+export type ImportJobStatus = (typeof IMPORT_JOB_STATUSES)[number];
+
+export const OFFBOARD_TERMINATION_TYPES = ['RESIGNED', 'TERMINATED'] as const;
+export type OffboardTerminationType = (typeof OFFBOARD_TERMINATION_TYPES)[number];

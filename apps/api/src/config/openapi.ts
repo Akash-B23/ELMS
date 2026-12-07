@@ -150,5 +150,55 @@ export const openApiSpec = {
     '/calendars/team': {
       get: { summary: 'Permission-scoped team leave calendar', responses: { '200': { description: 'Team calendar' } } },
     },
+    '/balances/adjustments': {
+      get: { summary: 'List HR balance adjustments', responses: { '200': { description: 'Adjustments list' } } },
+      post: { summary: 'Create HR balance adjustment or reversal (Idempotency-Key required)', responses: { '201': { description: 'Adjustment posted' } } },
+    },
+    '/balances/jobs/year-end': {
+      post: { summary: 'Preview or execute year-end carry-forward and expiry job', responses: { '200': { description: 'Year-end job result' } } },
+    },
+    '/balances/jobs/expiry': {
+      post: { summary: 'Preview or execute carry-forward expiry job', responses: { '200': { description: 'Expiry job result' } } },
+    },
+    '/balances/encashments': {
+      get: { summary: 'List leave encashment requests', responses: { '200': { description: 'Encashments' } } },
+      post: { summary: 'Create leave encashment request', responses: { '201': { description: 'Created' } } },
+    },
+    '/balances/encashments/{id}/approve': {
+      post: { summary: 'Approve leave encashment (Idempotency-Key required)', responses: { '200': { description: 'Approved' } } },
+    },
+    '/balances/encashments/{id}/reject': {
+      post: { summary: 'Reject leave encashment with reason', responses: { '200': { description: 'Rejected' } } },
+    },
+    '/balances/encashments/export': {
+      get: { summary: 'Export approved encashments for payroll (CSV)', responses: { '200': { description: 'CSV export' } } },
+    },
+    '/employees/{id}/transfer': {
+      post: { summary: 'Effective-dated employee transfer', responses: { '200': { description: 'Transferred' } } },
+    },
+    '/employees/{id}/offboard-preview': {
+      get: { summary: 'Preview offboarding impact (leaves, approvals, direct reports, settlement)', responses: { '200': { description: 'Preview' } } },
+    },
+    '/employees/{id}/offboard': {
+      post: { summary: 'Offboard employee, cancel future leaves, reassign approvals, calculate settlement', responses: { '200': { description: 'Offboarded' } } },
+    },
+    '/employees/{id}/rehire': {
+      post: { summary: 'Rehire offboarded employee preserving prior history', responses: { '200': { description: 'Rehired' } } },
+    },
+    '/employees/{id}/balances': {
+      get: { summary: 'Get employee leave balances', responses: { '200': { description: 'Balances' } } },
+    },
+    '/imports/preview': {
+      post: { summary: 'Upload and validate CSV/XLSX import file', responses: { '201': { description: 'Import job previewed' } } },
+    },
+    '/imports/confirm': {
+      post: { summary: 'Commit valid rows from previewed import job', responses: { '200': { description: 'Import job confirmed' } } },
+    },
+    '/imports/{jobId}': {
+      get: { summary: 'Get import job status and errors', responses: { '200': { description: 'Import job detail' } } },
+    },
+    '/imports/{jobId}/errors': {
+      get: { summary: 'Get row-level import errors (JSON or CSV)', responses: { '200': { description: 'Import errors' } } },
+    },
   },
 };

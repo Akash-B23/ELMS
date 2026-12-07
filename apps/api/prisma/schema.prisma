@@ -203,6 +203,34 @@ enum LeaveChangeRequestStatus {
   CANCELLED
 }
 
+enum LeaveAdjustmentType {
+  CREDIT
+  DEBIT
+  REVERSAL
+}
+
+enum EncashmentStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  CANCELLED
+  EXPORTED
+}
+
+enum ImportType {
+  EMPLOYEES
+  OPENING_BALANCES
+  HOLIDAYS
+  EMPLOYEE_UPDATES
+}
+
+enum ImportJobStatus {
+  PREVIEWED
+  COMPLETED
+  PARTIALLY_COMPLETED
+  FAILED
+}
+
 model Organization {
   id              String    @id @default(uuid()) @db.Uuid
   name            String    @db.VarChar(160)
@@ -255,6 +283,10 @@ model Organization {
   notifications             Notification[]
   emailLogs                 EmailLog[]
   notificationPreferences   NotificationPreference[]
+  leaveAdjustments          LeaveAdjustment[]
+  leaveEncashmentRequests   LeaveEncashmentRequest[]
+  importJobs                ImportJob[]
+  importErrors              ImportError[]
 
   @@map("organizations")
 }
@@ -335,6 +367,10 @@ model User {
   modificationRequestsReviewed  LeaveModificationRequest[] @relation("ModificationReviewedBy")
   notifications                 Notification[]
   notificationPreferences       NotificationPreference[]
+  leaveAdjustments              LeaveAdjustment[]        @relation("LeaveAdjustmentActor")
+  encashmentReviews             LeaveEncashmentRequest[] @relation("EncashmentReviewedBy")
+  importJobsCreated             ImportJob[]              @relation("ImportCreatedBy")
+  importJobsConfirmed           ImportJob[]              @relation("ImportConfirmedBy")
 
   @@unique([organizationId, officialEmail])
   @@unique([organizationId, employeeCodeLogin])
@@ -507,6 +543,9 @@ model EmployeeProfile {
   workScheduleId    String?          @map("work_schedule_id") @db.Uuid
   holidayCalendarId String?          @map("holiday_calendar_id") @db.Uuid
   leavePolicyId     String?          @map("leave_policy_id") @db.Uuid
+  employmentEpisode Int              @default(1) @map("employment_episode")
+  scheduledDeactivationAt DateTime?  @map("scheduled_deactivation_at") @db.Timestamptz(6)
+  offboardingTargetStatus EmploymentStatus? @map("offboarding_target_status")
   deletedAt         DateTime?        @map("deleted_at") @db.Timestamptz(6)
   createdAt         DateTime         @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt         DateTime         @updatedAt @map("updated_at") @db.Timestamptz(6)
@@ -528,6 +567,8 @@ model EmployeeProfile {
   balanceTransactions LeaveBalanceTransaction[]
   leaveApplications LeaveApplication[]
   handoverApplications LeaveApplication[] @relation("LeaveHandoverPerson")
+  leaveAdjustments  LeaveAdjustment[]
+  encashmentRequests LeaveEncashmentRequest[]
 
   @@unique([organizationId, employeeId])
   @@unique([organizationId, officialEmail])
@@ -771,6 +812,8 @@ model LeaveType {
   balanceAccounts  LeaveBalanceAccount[]
   balanceTransactions LeaveBalanceTransaction[]
   leaveApplications LeaveApplication[]
+  leaveAdjustments  LeaveAdjustment[]
+  encashmentRequests LeaveEncashmentRequest[]
 
   @@unique([organizationId, code])
   @@index([organizationId, isActive])
@@ -985,6 +1028,8 @@ model LeaveBalanceTransaction {
   reversedTransaction LeaveBalanceTransaction?  @relation("LedgerReversal", fields: [reversedTransactionId], references: [id], onDelete: Restrict)
   reversals           LeaveBalanceTransaction[] @relation("LedgerReversal")
   actor               User?                     @relation("LedgerActor", fields: [actorId], references: [id], onDelete: SetNull)
+  adjustment          LeaveAdjustment?
+  encashmentRequest   LeaveEncashmentRequest?
 
   @@unique([organizationId, idempotencyKey])
   @@unique([organizationId, employeeId, leaveTypeId, txType, periodKey])
@@ -1402,4 +1447,106 @@ model NotificationPreference {
   @@unique([organizationId, userId, eventKey])
   @@index([organizationId, userId])
   @@map("notification_preferences")
+}
+
+// --- Phase 6: HR Balance Adjustments, Encashments & Bulk Imports ---
+
+model LeaveAdjustment {
+  id                    String              @id @default(uuid()) @db.Uuid
+  organizationId        String              @map("organization_id") @db.Uuid
+  employeeId            String              @map("employee_id") @db.Uuid
+  leaveTypeId           String              @map("leave_type_id") @db.Uuid
+  leaveYear             Int                 @map("leave_year")
+  adjustmentType        LeaveAdjustmentType @map("adjustment_type")
+  amount                Decimal             @db.Decimal(8, 3)
+  reason                String              @db.VarChar(500)
+  ledgerTxId            String              @unique @map("ledger_tx_id") @db.Uuid
+  reversedTransactionId String?             @map("reversed_transaction_id") @db.Uuid
+  actorId               String?             @map("actor_id") @db.Uuid
+  createdAt             DateTime            @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  organization Organization            @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  employee     EmployeeProfile         @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  leaveType    LeaveType               @relation(fields: [leaveTypeId], references: [id], onDelete: Restrict)
+  ledgerTx     LeaveBalanceTransaction @relation(fields: [ledgerTxId], references: [id], onDelete: Restrict)
+  actor        User?                   @relation("LeaveAdjustmentActor", fields: [actorId], references: [id], onDelete: SetNull)
+
+  @@index([organizationId, employeeId, leaveYear])
+  @@index([organizationId, createdAt(sort: Desc)])
+  @@map("leave_adjustments")
+}
+
+model LeaveEncashmentRequest {
+  id              String           @id @default(uuid()) @db.Uuid
+  organizationId  String           @map("organization_id") @db.Uuid
+  employeeId      String           @map("employee_id") @db.Uuid
+  leaveTypeId     String           @map("leave_type_id") @db.Uuid
+  leaveYear       Int              @map("leave_year")
+  daysRequested   Decimal          @map("days_requested") @db.Decimal(8, 3)
+  daysApproved    Decimal?         @map("days_approved") @db.Decimal(8, 3)
+  status          EncashmentStatus @default(PENDING)
+  reason          String           @db.VarChar(500)
+  reviewedById    String?          @map("reviewed_by") @db.Uuid
+  reviewComment   String?          @map("review_comment") @db.VarChar(500)
+  reviewedAt      DateTime?        @map("reviewed_at") @db.Timestamptz(6)
+  ledgerTxId      String?          @unique @map("ledger_tx_id") @db.Uuid
+  exportedAt      DateTime?        @map("exported_at") @db.Timestamptz(6)
+  payrollBatchRef String?          @map("payroll_batch_ref") @db.VarChar(100)
+  idempotencyKey  String?          @map("idempotency_key") @db.VarChar(200)
+  createdAt       DateTime         @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt       DateTime         @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  organization Organization             @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  employee     EmployeeProfile          @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  leaveType    LeaveType                @relation(fields: [leaveTypeId], references: [id], onDelete: Restrict)
+  reviewedBy   User?                    @relation("EncashmentReviewedBy", fields: [reviewedById], references: [id], onDelete: SetNull)
+  ledgerTx     LeaveBalanceTransaction? @relation(fields: [ledgerTxId], references: [id], onDelete: SetNull)
+
+  @@unique([organizationId, idempotencyKey])
+  @@index([organizationId, status, createdAt(sort: Desc)])
+  @@index([organizationId, employeeId, leaveYear])
+  @@map("leave_encashment_requests")
+}
+
+model ImportJob {
+  id              String          @id @default(uuid()) @db.Uuid
+  organizationId  String          @map("organization_id") @db.Uuid
+  importType      ImportType      @map("import_type")
+  fileName        String          @map("file_name") @db.VarChar(255)
+  status          ImportJobStatus @default(PREVIEWED)
+  totalRows       Int             @map("total_rows")
+  validRows       Int             @map("valid_rows")
+  failedRows      Int             @map("failed_rows")
+  duplicateRows   Int             @default(0) @map("duplicate_rows")
+  previewDataJson Json?           @map("preview_data_json")
+  summaryJson     Json?           @map("summary_json")
+  createdById     String          @map("created_by") @db.Uuid
+  confirmedById   String?         @map("confirmed_by") @db.Uuid
+  confirmedAt     DateTime?       @map("confirmed_at") @db.Timestamptz(6)
+  createdAt       DateTime        @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt       DateTime        @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  organization Organization  @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  createdBy    User          @relation("ImportCreatedBy", fields: [createdById], references: [id], onDelete: Restrict)
+  confirmedBy  User?         @relation("ImportConfirmedBy", fields: [confirmedById], references: [id], onDelete: SetNull)
+  errors       ImportError[]
+
+  @@index([organizationId, createdAt(sort: Desc)])
+  @@map("import_jobs")
+}
+
+model ImportError {
+  id             String  @id @default(uuid()) @db.Uuid
+  organizationId String  @map("organization_id") @db.Uuid
+  importJobId    String  @map("import_job_id") @db.Uuid
+  rowNumber      Int     @map("row_number")
+  field          String? @db.VarChar(100)
+  errorMessage   String  @map("error_message") @db.VarChar(500)
+  rawRowJson     Json    @map("raw_row_json")
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  importJob    ImportJob    @relation(fields: [importJobId], references: [id], onDelete: Cascade)
+
+  @@index([importJobId, rowNumber])
+  @@map("import_errors")
 }

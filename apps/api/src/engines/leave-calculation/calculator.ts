@@ -40,7 +40,13 @@ export function calculateLeaveBreakdown(input: LeaveCalculationInput): LeaveCalc
   }
 
   // Employee eligibility gates
-  if (input.employee.employmentStatus !== 'ACTIVE' && input.employee.employmentStatus !== 'PROBATION') {
+  const isNoticeWithLwd =
+    input.employee.employmentStatus === 'NOTICE' && Boolean(input.employee.lastWorkingDate);
+  if (
+    input.employee.employmentStatus !== 'ACTIVE' &&
+    input.employee.employmentStatus !== 'PROBATION' &&
+    !isNoticeWithLwd
+  ) {
     errors.push({
       code: 'INELIGIBLE_EMPLOYMENT_STATUS',
       message: `Employees with status '${input.employee.employmentStatus}' cannot apply for leave.`,

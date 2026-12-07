@@ -137,6 +137,24 @@ export const DEFAULT_NOTIFICATION_TEMPLATES: Record<NotificationEventKey, Defaul
       'Hello {{recipientName}},\n\nAn approval delegation involving your account has been configured for {{startDate}} to {{endDate}}.\n\nRegards,\nELMS Notifications',
     isMandatory: false,
   },
+  [NOTIFICATION_EVENTS.BALANCE_ADJUSTED]: {
+    eventKey: NOTIFICATION_EVENTS.BALANCE_ADJUSTED,
+    inAppTitle: 'Leave balance adjusted ({{leaveTypeName}})',
+    inAppBody: 'HR posted a {{adjustmentType}} of {{amount}} day(s) for {{leaveYear}}. Reason: {{reason}}',
+    emailSubject: '[ELMS] Leave Balance Adjusted: {{leaveTypeName}}',
+    emailBody:
+      'Hello {{recipientName}},\n\nYour {{leaveTypeName}} balance for {{leaveYear}} has been updated ({{adjustmentType}}: {{amount}} day(s)).\nReason: {{reason}}\n\nRegards,\nELMS Notifications',
+    isMandatory: true,
+  },
+  [NOTIFICATION_EVENTS.ENCASHMENT_DECISION]: {
+    eventKey: NOTIFICATION_EVENTS.ENCASHMENT_DECISION,
+    inAppTitle: 'Encashment {{decision}} ({{leaveTypeName}})',
+    inAppBody: 'Your encashment request for {{days}} day(s) of {{leaveTypeName}} ({{leaveYear}}) was {{decision}}. {{comment}}',
+    emailSubject: '[ELMS] Leave Encashment {{decision}}: {{leaveTypeName}}',
+    emailBody:
+      'Hello {{recipientName}},\n\nYour encashment request for {{days}} day(s) of {{leaveTypeName}} ({{leaveYear}}) has been {{decision}}.\nNotes: {{comment}}\n\nRegards,\nELMS Notifications',
+    isMandatory: true,
+  },
   [NOTIFICATION_EVENTS.SECURITY_ALERT]: {
     eventKey: NOTIFICATION_EVENTS.SECURITY_ALERT,
     inAppTitle: 'Security notice: {{alertTitle}}',

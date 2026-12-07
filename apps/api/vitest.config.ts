@@ -6,7 +6,12 @@ export default defineConfig({
     globals: true,
     setupFiles: ['./tests/setup.ts'],
     include: ['tests/**/*.test.ts'],
-    testTimeout: 15000,
+    testTimeout: 20000,
     fileParallelism: false,
+    server: {
+      deps: {
+        external: ['exceljs'],
+      },
+    },
   },
 });

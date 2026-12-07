@@ -28,6 +28,7 @@ import { approvalsRouter } from './modules/approvals/approvals.routes.js';
 import { balancesRouter } from './modules/balances/balances.routes.js';
 import { notificationsRouter } from './modules/notifications/notifications.routes.js';
 import { dashboardRouter } from './modules/dashboard/dashboard.routes.js';
+import { importsRouter } from './modules/imports/imports.routes.js';
 
 export function createApp() {
   const app = express();
@@ -66,6 +67,7 @@ export function createApp() {
   app.use('/api/v1/balances', balancesRouter);
   app.use('/api/v1/notifications', notificationsRouter);
   app.use('/api/v1/dashboard', dashboardRouter);
+  app.use('/api/v1/imports', importsRouter);
 
   app.use((req, res) => {
     res.status(404).json({
