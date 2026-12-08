@@ -69,10 +69,9 @@ services:
         value: public, max-age=31536000, immutable
     routes:
       # Proxy API calls so cookies (elms_refresh, elms_csrf) remain same-origin.
-      # If Render appends a suffix to elms-api.onrender.com, update the destination host below.
       - type: rewrite
         source: /api/v1/*
-        destination: https://elms-api.onrender.com/api/v1/*
+        destination: https://elms-api-0qpu.onrender.com/api/v1/*
       - type: rewrite
         source: /*
         destination: /index.html
