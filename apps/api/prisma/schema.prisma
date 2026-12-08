@@ -231,6 +231,28 @@ enum ImportJobStatus {
   FAILED
 }
 
+enum ExportFormat {
+  CSV
+  PDF
+}
+
+enum ExportJobStatus {
+  PENDING
+  PROCESSING
+  COMPLETED
+  FAILED
+}
+
+enum ExportReportType {
+  UTILIZATION
+  TEAM_UTILIZATION
+  DEPARTMENT_SUMMARY
+  ABSENCE_TRENDS
+  PENDING_APPROVALS
+  ENCASHMENT
+  PERSONAL_STATEMENT
+}
+
 model Organization {
   id              String    @id @default(uuid()) @db.Uuid
   name            String    @db.VarChar(160)
@@ -287,6 +309,7 @@ model Organization {
   leaveEncashmentRequests   LeaveEncashmentRequest[]
   importJobs                ImportJob[]
   importErrors              ImportError[]
+  exportJobs                ExportJob[]
 
   @@map("organizations")
 }
@@ -371,6 +394,7 @@ model User {
   encashmentReviews             LeaveEncashmentRequest[] @relation("EncashmentReviewedBy")
   importJobsCreated             ImportJob[]              @relation("ImportCreatedBy")
   importJobsConfirmed           ImportJob[]              @relation("ImportConfirmedBy")
+  exportJobsCreated             ExportJob[]              @relation("ExportCreatedBy")
 
   @@unique([organizationId, officialEmail])
   @@unique([organizationId, employeeCodeLogin])
@@ -575,6 +599,7 @@ model EmployeeProfile {
   @@index([organizationId, departmentId])
   @@index([organizationId, locationId])
   @@index([organizationId, employmentStatus])
+  @@index([organizationId, deletedAt, employmentStatus])
   @@map("employee_profiles")
 }
 
@@ -1000,6 +1025,7 @@ model LeaveBalanceAccount {
 
   @@unique([organizationId, employeeId, leaveTypeId, leaveYear])
   @@index([organizationId, employeeId, leaveYear])
+  @@index([organizationId, leaveYear, leaveTypeId])
   @@map("leave_balance_accounts")
 }
 
@@ -1092,6 +1118,7 @@ model LeaveApplication {
   @@unique([organizationId, referenceNumber])
   @@unique([organizationId, idempotencyKey])
   @@index([organizationId, status])
+  @@index([organizationId, status, startDate, endDate])
   @@index([organizationId, employeeId, startDate, endDate])
   @@index([organizationId, createdAt(sort: Desc)])
   @@map("leave_applications")
@@ -1549,4 +1576,33 @@ model ImportError {
 
   @@index([importJobId, rowNumber])
   @@map("import_errors")
+}
+
+// --- Phase 7: Reporting & Async/Sync Exports ---
+
+model ExportJob {
+  id             String           @id @default(uuid()) @db.Uuid
+  organizationId String           @map("organization_id") @db.Uuid
+  reportType     ExportReportType @map("report_type")
+  format         ExportFormat
+  scope          DataScope
+  filtersJson    Json             @default("{}") @map("filters_json")
+  status         ExportJobStatus  @default(PENDING)
+  fileName       String?          @map("file_name") @db.VarChar(255)
+  mimeType       String?          @map("mime_type") @db.VarChar(120)
+  sizeBytes      Int?             @map("size_bytes")
+  storageKey     String?          @map("storage_key") @db.VarChar(500)
+  rowCount       Int?             @map("row_count")
+  errorMessage   String?          @map("error_message") @db.VarChar(500)
+  createdById    String           @map("created_by") @db.Uuid
+  completedAt    DateTime?        @map("completed_at") @db.Timestamptz(6)
+  createdAt      DateTime         @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime         @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  createdBy    User         @relation("ExportCreatedBy", fields: [createdById], references: [id], onDelete: Restrict)
+
+  @@index([organizationId, createdById, createdAt(sort: Desc)])
+  @@index([organizationId, status, createdAt(sort: Desc)])
+  @@map("export_jobs")
 }

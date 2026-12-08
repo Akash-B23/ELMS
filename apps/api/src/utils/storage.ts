@@ -1,6 +1,12 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
+import {
+  GetObjectCommand,
+  PutObjectCommand,
+  S3Client,
+} from '@aws-sdk/client-s3';
+import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import { env } from '../config/env.js';
 import { BusinessRuleError, NotFoundError } from './errors.js';
 
@@ -12,6 +18,23 @@ const ALLOWED_MIME_TYPES = new Set([
   'image/jpeg',
   'image/webp',
 ]);
+
+let cachedS3Client: S3Client | null = null;
+
+export function getS3Client(): S3Client {
+  if (!cachedS3Client) {
+    cachedS3Client = new S3Client({
+      region: env.S3_REGION || 'us-east-1',
+      endpoint: env.S3_ENDPOINT || undefined,
+      forcePathStyle: env.S3_FORCE_PATH_STYLE,
+      credentials: {
+        accessKeyId: env.S3_ACCESS_KEY_ID,
+        secretAccessKey: env.S3_SECRET_ACCESS_KEY,
+      },
+    });
+  }
+  return cachedS3Client;
+}
 
 function matchesMagicBytes(buffer: Buffer, mimeType: string): boolean {
   if (buffer.length < 4) return false;
@@ -68,31 +91,65 @@ function getUploadRoot(): string {
   return path.resolve(process.cwd(), env.LOCAL_UPLOAD_DIR);
 }
 
-export async function savePrivateAttachment(
-  organizationId: string,
-  leaveApplicationId: string,
-  originalName: string,
-  buffer: Buffer,
-): Promise<{ storageKey: string; safeFileName: string }> {
-  const safeFileName = sanitizeFileName(originalName);
-  const ext = path.extname(safeFileName).toLowerCase() || '.bin';
-  const relativeKey = path.posix.join(
-    organizationId,
-    leaveApplicationId,
-    `${randomUUID()}${ext}`,
-  );
-  const root = getUploadRoot();
-  const fullPath = path.resolve(root, relativeKey);
-  if (!fullPath.startsWith(root + path.sep)) {
-    throw new BusinessRuleError('Invalid attachment storage path');
+function assertSafeStorageKey(storageKey: string): void {
+  if (!storageKey || storageKey.includes('..') || path.isAbsolute(storageKey)) {
+    throw new BusinessRuleError('Invalid storage key');
   }
-
-  await fs.mkdir(path.dirname(fullPath), { recursive: true });
-  await fs.writeFile(fullPath, buffer);
-  return { storageKey: relativeKey, safeFileName };
 }
 
-export async function readPrivateAttachment(storageKey: string): Promise<Buffer> {
+async function putObject(
+  storageKey: string,
+  buffer: Buffer,
+  contentType?: string,
+): Promise<void> {
+  assertSafeStorageKey(storageKey);
+
+  if (env.STORAGE_DRIVER === 's3') {
+    const client = getS3Client();
+    await client.send(
+      new PutObjectCommand({
+        Bucket: env.S3_BUCKET,
+        Key: storageKey,
+        Body: buffer,
+        ContentType: contentType ?? 'application/octet-stream',
+        ServerSideEncryption: env.NODE_ENV === 'production' ? 'AES256' : undefined,
+      }),
+    );
+    return;
+  }
+
+  const root = getUploadRoot();
+  const fullPath = path.resolve(root, storageKey);
+  if (!fullPath.startsWith(root + path.sep)) {
+    throw new BusinessRuleError('Invalid storage path');
+  }
+  await fs.mkdir(path.dirname(fullPath), { recursive: true });
+  await fs.writeFile(fullPath, buffer);
+}
+
+async function getObject(storageKey: string, notFoundMessage: string): Promise<Buffer> {
+  assertSafeStorageKey(storageKey);
+
+  if (env.STORAGE_DRIVER === 's3') {
+    const client = getS3Client();
+    try {
+      const response = await client.send(
+        new GetObjectCommand({
+          Bucket: env.S3_BUCKET,
+          Key: storageKey,
+        }),
+      );
+      if (!response.Body) {
+        throw new NotFoundError(notFoundMessage);
+      }
+      const bytes = await response.Body.transformToByteArray();
+      return Buffer.from(bytes);
+    } catch (err) {
+      if (err instanceof NotFoundError) throw err;
+      throw new NotFoundError(notFoundMessage);
+    }
+  }
+
   const root = getUploadRoot();
   const fullPath = path.resolve(root, storageKey);
   if (!fullPath.startsWith(root + path.sep)) {
@@ -101,6 +158,72 @@ export async function readPrivateAttachment(storageKey: string): Promise<Buffer>
   try {
     return await fs.readFile(fullPath);
   } catch {
-    throw new NotFoundError('Attachment file not found in storage');
+    throw new NotFoundError(notFoundMessage);
   }
+}
+
+export async function generatePrivateSignedUrl(
+  storageKey: string,
+  fileName: string,
+  contentType?: string,
+  expiresInSeconds = env.S3_SIGNED_URL_TTL_SECONDS,
+  s3ClientOverride?: S3Client,
+  bucketOverride?: string,
+): Promise<{ signedUrl: string; expiresInSeconds: number }> {
+  assertSafeStorageKey(storageKey);
+  const safeName = sanitizeFileName(fileName);
+  const client = s3ClientOverride ?? getS3Client();
+  const bucket = bucketOverride ?? env.S3_BUCKET;
+  if (!bucket) {
+    throw new BusinessRuleError('S3_BUCKET is not configured for signed URLs');
+  }
+
+  const command = new GetObjectCommand({
+    Bucket: bucket,
+    Key: storageKey,
+    ResponseContentDisposition: `attachment; filename="${safeName}"`,
+    ...(contentType ? { ResponseContentType: contentType } : {}),
+  });
+
+  const signedUrl = await getSignedUrl(client, command, { expiresIn: expiresInSeconds });
+  return { signedUrl, expiresInSeconds };
+}
+
+export async function savePrivateAttachment(
+  organizationId: string,
+  leaveApplicationId: string,
+  originalName: string,
+  buffer: Buffer,
+  contentType?: string,
+): Promise<{ storageKey: string; safeFileName: string }> {
+  const safeFileName = sanitizeFileName(originalName);
+  const ext = path.extname(safeFileName).toLowerCase() || '.bin';
+  const relativeKey = path.posix.join(
+    organizationId,
+    leaveApplicationId,
+    `${randomUUID()}${ext}`,
+  );
+  await putObject(relativeKey, buffer, contentType);
+  return { storageKey: relativeKey, safeFileName };
+}
+
+export async function readPrivateAttachment(storageKey: string): Promise<Buffer> {
+  return getObject(storageKey, 'Attachment file not found in storage');
+}
+
+export async function savePrivateExport(
+  organizationId: string,
+  exportJobId: string,
+  fileName: string,
+  buffer: Buffer,
+  contentType?: string,
+): Promise<{ storageKey: string; safeFileName: string; sizeBytes: number }> {
+  const safeFileName = sanitizeFileName(fileName);
+  const relativeKey = path.posix.join('exports', organizationId, exportJobId, safeFileName);
+  await putObject(relativeKey, buffer, contentType);
+  return { storageKey: relativeKey, safeFileName, sizeBytes: buffer.length };
+}
+
+export async function readPrivateExport(storageKey: string): Promise<Buffer> {
+  return getObject(storageKey, 'Export file not found in storage');
 }

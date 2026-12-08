@@ -35,7 +35,8 @@ elms/
 │   │       ├── workers/            # BullMQ workers (emails, accruals, carry-forward, SLA, exports)
 │   │       ├── storage/            # Local dev storage & S3-compatible private storage adapter
 │   │       ├── app.ts              # Express app wiring
-│   │       └── server.ts           # HTTP server & graceful shutdown
+│   │       ├── server.ts           # HTTP server & graceful shutdown
+│   │       └── worker.ts           # Dedicated BullMQ worker process entrypoint
 │   └── web/                        # React + TypeScript + Vite SPA
 │       └── src/
 │           ├── app/                # Router, providers (QueryClient, Auth, Theme)
@@ -54,7 +55,7 @@ elms/
 
 Every `/api/v1/*` request follows a strict unidirectional pipeline:
 
-1. **Ingress & Security Middleware**: `requestId` assignment -> structured HTTP logger -> Helmet headers -> CORS -> JSON body limit -> Rate limiter.
+1. **Ingress & Security Middleware**: `requestId` assignment -> structured HTTP logger -> Helmet headers -> CORS -> JSON body limit -> Rate limiter -> CSRF origin/double-submit check.
 2. **Authentication (`authenticate`)**: Verifies short-lived JWT access token (or session cookie), loads active user/session state, checks account/session revocation.
 3. **Tenant Isolation (`resolveTenant`)**: Binds `req.auth.organizationId` from verified token/session (or authorized Super Admin context header), preventing cross-tenant access at the service & DB layers.
 4. **Authorization (`requirePermission`)**: Verifies granular permission keys (e.g., `leave:approve`, `balance:adjust`) and attaches permitted data scope (`SELF | TEAM | DEPARTMENT | LOCATION | ORGANIZATION`).

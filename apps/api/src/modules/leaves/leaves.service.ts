@@ -24,10 +24,12 @@ import { BusinessRuleError, ConflictError, ForbiddenError, NotFoundError } from 
 import { buildPaginationMeta } from '../../utils/response.js';
 import { buildEmployeeScopeFilter, canReadSensitiveForEmployee } from '../../utils/scope.js';
 import {
+  generatePrivateSignedUrl,
   readPrivateAttachment,
   savePrivateAttachment,
   validateAttachmentUpload,
 } from '../../utils/storage.js';
+import { env } from '../../config/env.js';
 import { recordAuditLog } from '../audit/audit.service.js';
 import { resolveEffectivePolicyVersion } from '../policies/policies.resolver.js';
 import {
@@ -1203,6 +1205,7 @@ export async function uploadLeaveAttachment(
     leave.id,
     file.originalname,
     file.buffer,
+    file.mimetype,
   );
 
   return prisma.$transaction(async (tx) => {
@@ -1245,6 +1248,7 @@ export async function downloadLeaveAttachment(
   scope: DataScope,
   leaveId: string,
   attachmentId: string,
+  delivery: 'stream' | 'signed-url' = 'stream',
 ) {
   const leave = await prisma.leaveApplication.findFirst({
     where: {
@@ -1275,8 +1279,24 @@ export async function downloadLeaveAttachment(
   });
   if (!attachment) throw new NotFoundError('Attachment not found');
 
+  if (delivery === 'signed-url' && env.STORAGE_DRIVER === 's3') {
+    const signed = await generatePrivateSignedUrl(
+      attachment.storageKey,
+      attachment.fileName,
+      attachment.mimeType,
+    );
+    return {
+      mode: 'signed-url' as const,
+      fileName: attachment.fileName,
+      mimeType: attachment.mimeType,
+      signedUrl: signed.signedUrl,
+      expiresInSeconds: signed.expiresInSeconds,
+    };
+  }
+
   const buffer = await readPrivateAttachment(attachment.storageKey);
   return {
+    mode: 'stream' as const,
     fileName: attachment.fileName,
     mimeType: attachment.mimeType,
     buffer,

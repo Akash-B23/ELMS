@@ -10,6 +10,38 @@ let emailConnection: Redis | null = null;
 let emailQueue: Queue | null = null;
 let emailWorker: Worker | null = null;
 
+export async function initEmailQueue(): Promise<void> {
+  if (env.NODE_ENV === 'test' || emailQueue) return;
+  try {
+    emailConnection = new Redis(env.REDIS_URL, {
+      maxRetriesPerRequest: null,
+      lazyConnect: true,
+    });
+    emailConnection.on('error', (err) => {
+      logger.warn({ err: err.message }, 'BullMQ Email Redis connection warning');
+    });
+    await emailConnection.connect();
+    emailQueue = new Queue(EMAIL_QUEUE_NAME, {
+      connection: emailConnection,
+      defaultJobOptions: {
+        attempts: 5,
+        backoff: {
+          type: 'exponential',
+          delay: 2000,
+        },
+        removeOnComplete: 500,
+        removeOnFail: 1000,
+      },
+    });
+    logger.info('Notification email BullMQ queue initialized (producer-only)');
+  } catch (err) {
+    logger.warn(
+      { err: err instanceof Error ? err.message : String(err) },
+      'Redis unavailable; email BullMQ queue disabled',
+    );
+  }
+}
+
 export async function startEmailWorker(): Promise<void> {
   if (env.NODE_ENV === 'test' || emailWorker) return;
 

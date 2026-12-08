@@ -310,6 +310,26 @@ describe('Phase 5 Integration & E2E: Dashboard, Cancel/Modify/Withdraw, Reversal
         });
       expect(optionalPrefRes.status).toBe(200);
     } finally {
+      if (modLeaveId) {
+        const modLeaveRow = await prisma.leaveApplication.findUnique({
+          where: { id: modLeaveId },
+          select: { status: true, deductibleUnits: true },
+        });
+        if (modLeaveRow?.status === LeaveApplicationStatus.APPROVED) {
+          await prisma.leaveBalanceAccount.updateMany({
+            where: {
+              organizationId: emp.user.organizationId,
+              employeeId: emp.user.employeeProfile!.id,
+              leaveTypeId: annual.leaveTypeId,
+              leaveYear: 2026,
+            },
+            data: {
+              consumed: { decrement: Number(modLeaveRow.deductibleUnits) },
+              availableBalance: { increment: Number(modLeaveRow.deductibleUnits) },
+            },
+          });
+        }
+      }
       for (const id of [withdrawLeaveId, modLeaveId]) {
         if (id) {
           await prisma.emailLog.deleteMany({

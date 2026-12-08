@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { authenticate, resolveTenant } from '../../middleware/auth.js';
-import { authRateLimiter } from '../../middleware/rateLimit.js';
+import { authRateLimiter, passwordResetRateLimiter } from '../../middleware/rateLimit.js';
 import { validateRequest } from '../../middleware/validate.js';
 import * as controller from './auth.controller.js';
 import {
@@ -17,9 +17,10 @@ import {
 
 export const authRouter = Router();
 
+authRouter.get('/csrf', controller.csrfTokenHandler);
 authRouter.post('/register', authRateLimiter, validateRequest({ body: registerSchema }), controller.registerHandler);
-authRouter.post('/verify-email', validateRequest({ body: verifyEmailSchema }), controller.verifyEmailHandler);
-authRouter.post('/activate', validateRequest({ body: activateAccountSchema }), controller.activateHandler);
+authRouter.post('/verify-email', authRateLimiter, validateRequest({ body: verifyEmailSchema }), controller.verifyEmailHandler);
+authRouter.post('/activate', authRateLimiter, validateRequest({ body: activateAccountSchema }), controller.activateHandler);
 authRouter.post('/login', authRateLimiter, validateRequest({ body: loginSchema }), controller.loginHandler);
 authRouter.post(
   '/mfa/verify',
@@ -27,16 +28,16 @@ authRouter.post(
   validateRequest({ body: mfaChallengeVerifySchema }),
   controller.verifyMfaLoginHandler,
 );
-authRouter.post('/refresh', controller.refreshHandler);
+authRouter.post('/refresh', authRateLimiter, controller.refreshHandler);
 authRouter.post(
   '/forgot-password',
-  authRateLimiter,
+  passwordResetRateLimiter,
   validateRequest({ body: forgotPasswordSchema }),
   controller.forgotPasswordHandler,
 );
 authRouter.post(
   '/reset-password',
-  authRateLimiter,
+  passwordResetRateLimiter,
   validateRequest({ body: resetPasswordSchema }),
   controller.resetPasswordHandler,
 );

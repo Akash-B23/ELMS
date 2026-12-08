@@ -1,0 +1,78 @@
+# Render Blueprint for Free-Tier Deployment (Pair with a free Neon PostgreSQL database)
+# Docs: https://render.com/docs/blueprint-spec
+
+services:
+  # ----------------------------------------------------
+  # 1. Backend API (Free Docker Web Service)
+  # ----------------------------------------------------
+  - type: web
+    name: elms-api
+    runtime: docker
+    plan: free
+    dockerfilePath: ./apps/api/Dockerfile
+    dockerContext: .
+    healthCheckPath: /api/v1/health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: PORT
+        value: "4000"
+      - key: DATABASE_URL
+        sync: false # Paste your Neon PostgreSQL connection string (?sslmode=require)
+      - key: APP_URL
+        value: https://elms-web.onrender.com # Update if Render assigns a different static site URL
+      - key: API_URL
+        value: https://elms-web.onrender.com # Same origin via Static Site /api/v1/* rewrite
+      - key: JWT_ACCESS_SECRET
+        generateValue: true
+      - key: JWT_REFRESH_SECRET
+        generateValue: true
+      - key: COOKIE_SECRET
+        generateValue: true
+      - key: ENCRYPTION_KEY
+        sync: false # Generate 64 hex chars via: node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
+      - key: STORAGE_DRIVER
+        value: local
+      - key: ENABLE_WORKERS
+        value: "false"
+      - key: ALLOW_DEV_SEED
+        value: "false"
+      - key: CSRF_ENABLED
+        value: "true"
+      - key: ENABLE_SWAGGER
+        value: "false"
+      - key: MULTI_ORG_ENABLED
+        value: "true"
+
+  # ----------------------------------------------------
+  # 2. Frontend SPA (Free Static Site + API Proxy)
+  # ----------------------------------------------------
+  - type: web
+    name: elms-web
+    runtime: static
+    buildCommand: pnpm install --frozen-lockfile && pnpm --filter @elms/shared build && pnpm --filter @elms/web build
+    staticPublishPath: ./apps/web/dist
+    envVars:
+      - key: VITE_API_BASE_URL
+        value: /api/v1
+      - key: VITE_APP_NAME
+        value: ELMS
+    headers:
+      - path: /*
+        name: X-Content-Type-Options
+        value: nosniff
+      - path: /*
+        name: X-Frame-Options
+        value: DENY
+      - path: /assets/*
+        name: Cache-Control
+        value: public, max-age=31536000, immutable
+    routes:
+      # Proxy API calls so cookies (elms_refresh, elms_csrf) remain same-origin.
+      # If Render appends a suffix to elms-api.onrender.com, update the destination host below.
+      - type: rewrite
+        source: /api/v1/*
+        destination: https://elms-api.onrender.com/api/v1/*
+      - type: rewrite
+        source: /*
+        destination: /index.html

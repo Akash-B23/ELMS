@@ -10,7 +10,7 @@ All environment variables are validated at startup with **Zod** (`apps/api/src/c
 | `PORT` | Yes | `4000` | Express HTTP port |
 | `APP_URL` | Yes | `http://localhost:5173` | Frontend origin (CORS & email links) |
 | `API_URL` | Yes | `http://localhost:4000` | Backend public base URL |
-| `DATABASE_URL` | Yes | — | PostgreSQL connection string (`postgresql://...`) |
+| `DATABASE_URL` | Yes | — | PostgreSQL connection string (`postgresql://...?schema=public&connection_limit=20&pool_timeout=10`) |
 | `REDIS_URL` | Yes | `redis://localhost:6379` | Redis connection string for BullMQ & rate limits |
 | `JWT_ACCESS_SECRET` | Yes | — | Min 32-char random secret for access JWTs |
 | `JWT_REFRESH_SECRET` | Yes | — | Min 32-char random secret for refresh tokens |
@@ -26,6 +26,8 @@ All environment variables are validated at startup with **Zod** (`apps/api/src/c
 | `S3_REGION` | If `s3` | `us-east-1` | Bucket region |
 | `S3_ACCESS_KEY_ID` | If `s3` | — | S3 access key |
 | `S3_SECRET_ACCESS_KEY` | If `s3` | — | S3 secret key |
+| `S3_FORCE_PATH_STYLE` | No | `true` | Use path-style S3 URLs (required for MinIO) |
+| `S3_SIGNED_URL_TTL_SECONDS` | No | `120` | Short-lived presigned download URL TTL (`30`–`900` seconds) |
 | `SMTP_HOST` | Yes | `localhost` | SMTP server host |
 | `SMTP_PORT` | Yes | `1025` | SMTP server port |
 | `SMTP_SECURE` | No | `false` | `true` for TLS (465) |
@@ -34,7 +36,10 @@ All environment variables are validated at startup with **Zod** (`apps/api/src/c
 | `SMTP_FROM_NAME` | No | `ELMS Notifications` | Default sender display name |
 | `SMTP_FROM_EMAIL` | Yes | `noreply@elms.local` | Default sender email |
 | `MULTI_ORG_ENABLED` | No | `true` | Enable multi-organization isolation/admin |
-| `ALLOW_DEV_SEED` | No | `false` | Must be `false` in production |
+| `ALLOW_DEV_SEED` | No | `false` | Must be `false` in production (enforced on boot) |
+| `CSRF_ENABLED` | No | `true` | Enforce Origin/Referer & signed Double-Submit CSRF (`X-CSRF-Token`) |
+| `ENABLE_SWAGGER` | No | `true` (dev) / `false` (prod) | Expose `/api/v1/docs` Swagger UI |
+| `ENABLE_WORKERS` | No | `true` | Run BullMQ workers in-process (`false` when running dedicated `worker.js` container) |
 
 ## Frontend (`apps/web/.env`)
 

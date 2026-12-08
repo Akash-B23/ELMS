@@ -161,16 +161,29 @@ export async function downloadLeaveAttachmentController(
   next: NextFunction,
 ) {
   try {
-    const { fileName, mimeType, buffer } = await downloadLeaveAttachment(
+    const delivery = req.query.delivery === 'signed-url' ? 'signed-url' : 'stream';
+    const result = await downloadLeaveAttachment(
       req.auth!,
       req.requiredScope!,
       String(req.params.id),
       String(req.params.attachmentId),
+      delivery,
     );
-    res.setHeader('Content-Type', mimeType);
-    res.setHeader('Content-Disposition', `attachment; filename="${fileName}"`);
+    if (result.mode === 'signed-url') {
+      res.setHeader('Cache-Control', 'private, no-store');
+      sendSuccess(res, {
+        signedUrl: result.signedUrl,
+        expiresInSeconds: result.expiresInSeconds,
+        fileName: result.fileName,
+        mimeType: result.mimeType,
+      });
+      return;
+    }
+    res.setHeader('Content-Type', result.mimeType);
+    res.setHeader('Content-Disposition', `attachment; filename="${result.fileName}"`);
     res.setHeader('X-Content-Type-Options', 'nosniff');
-    res.send(buffer);
+    res.setHeader('Cache-Control', 'private, no-store');
+    res.send(result.buffer);
   } catch (err) {
     next(err);
   }

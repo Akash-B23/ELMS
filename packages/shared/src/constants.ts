@@ -361,3 +361,20 @@ export type ImportJobStatus = (typeof IMPORT_JOB_STATUSES)[number];
 
 export const OFFBOARD_TERMINATION_TYPES = ['RESIGNED', 'TERMINATED'] as const;
 export type OffboardTerminationType = (typeof OFFBOARD_TERMINATION_TYPES)[number];
+
+export const EXPORT_FORMATS = ['CSV', 'PDF'] as const;
+export type ExportFormat = (typeof EXPORT_FORMATS)[number];
+
+export const EXPORT_JOB_STATUSES = ['PENDING', 'PROCESSING', 'COMPLETED', 'FAILED'] as const;
+export type ExportJobStatus = (typeof EXPORT_JOB_STATUSES)[number];
+
+export const EXPORT_REPORT_TYPES = [
+  'UTILIZATION',
+  'TEAM_UTILIZATION',
+  'DEPARTMENT_SUMMARY',
+  'ABSENCE_TRENDS',
+  'PENDING_APPROVALS',
+  'ENCASHMENT',
+  'PERSONAL_STATEMENT',
+] as const;
+export type ExportReportType = (typeof EXPORT_REPORT_TYPES)[number];

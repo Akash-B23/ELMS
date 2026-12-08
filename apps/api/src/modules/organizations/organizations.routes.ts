@@ -297,7 +297,22 @@ orgStructureRouter.patch(
       where: { id: String(req.params.id), organizationId, deletedAt: null },
     });
     if (!existing) throw new NotFoundError('Designation not found');
-    const updated = await prisma.designation.update({ where: { id: existing.id }, data: req.body });
+    const updated = await prisma.$transaction(async (tx) => {
+      const next = await tx.designation.update({ where: { id: existing.id }, data: req.body });
+      await recordAuditLog(tx, {
+        organizationId,
+        actorId: req.auth!.userId,
+        action: 'DESIGNATION_UPDATED',
+        entityType: 'designation',
+        entityId: next.id,
+        oldValues: existing,
+        newValues: next,
+        ipAddress: req.ip,
+        userAgent: req.header('user-agent'),
+        requestId: req.requestId,
+      });
+      return next;
+    });
     sendSuccess(res, updated);
   },
 );
@@ -348,7 +363,22 @@ orgStructureRouter.patch(
       where: { id: String(req.params.id), organizationId, deletedAt: null },
     });
     if (!existing) throw new NotFoundError('Location not found');
-    const updated = await prisma.location.update({ where: { id: existing.id }, data: req.body });
+    const updated = await prisma.$transaction(async (tx) => {
+      const next = await tx.location.update({ where: { id: existing.id }, data: req.body });
+      await recordAuditLog(tx, {
+        organizationId,
+        actorId: req.auth!.userId,
+        action: 'LOCATION_UPDATED',
+        entityType: 'location',
+        entityId: next.id,
+        oldValues: existing,
+        newValues: next,
+        ipAddress: req.ip,
+        userAgent: req.header('user-agent'),
+        requestId: req.requestId,
+      });
+      return next;
+    });
     sendSuccess(res, updated);
   },
 );
@@ -372,7 +402,21 @@ orgStructureRouter.post(
   validateRequest({ body: employmentTypeBodySchema }),
   async (req: Request, res: Response) => {
     const organizationId = req.auth!.organizationId;
-    const item = await prisma.employmentType.create({ data: { organizationId, ...req.body } });
+    const item = await prisma.$transaction(async (tx) => {
+      const created = await tx.employmentType.create({ data: { organizationId, ...req.body } });
+      await recordAuditLog(tx, {
+        organizationId,
+        actorId: req.auth!.userId,
+        action: 'EMPLOYMENT_TYPE_CREATED',
+        entityType: 'employment_type',
+        entityId: created.id,
+        newValues: created,
+        ipAddress: req.ip,
+        userAgent: req.header('user-agent'),
+        requestId: req.requestId,
+      });
+      return created;
+    });
     sendSuccess(res, item, 201);
   },
 );
@@ -387,7 +431,22 @@ orgStructureRouter.patch(
       where: { id: String(req.params.id), organizationId, deletedAt: null },
     });
     if (!existing) throw new NotFoundError('Employment type not found');
-    const updated = await prisma.employmentType.update({ where: { id: existing.id }, data: req.body });
+    const updated = await prisma.$transaction(async (tx) => {
+      const next = await tx.employmentType.update({ where: { id: existing.id }, data: req.body });
+      await recordAuditLog(tx, {
+        organizationId,
+        actorId: req.auth!.userId,
+        action: 'EMPLOYMENT_TYPE_UPDATED',
+        entityType: 'employment_type',
+        entityId: next.id,
+        oldValues: existing,
+        newValues: next,
+        ipAddress: req.ip,
+        userAgent: req.header('user-agent'),
+        requestId: req.requestId,
+      });
+      return next;
+    });
     sendSuccess(res, updated);
   },
 );

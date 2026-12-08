@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Link, NavLink, Outlet, useLocation } from 'react-router-dom';
 import {
+  BarChart3,
   Bell,
   Building2,
   CalendarDays,
@@ -54,6 +55,7 @@ const NAV_ITEMS: NavItem[] = [
   { to: '/employees', label: 'Employees', icon: Users, permission: PERMISSIONS.EMPLOYEE_READ },
   { to: '/admin/balances', label: 'HR Balances & Jobs', icon: Scale, permission: PERMISSIONS.BALANCE_ADJUST },
   { to: '/admin/imports', label: 'Bulk Import / Export', icon: FileSpreadsheet, permission: PERMISSIONS.IMPORT_EXPORT_EXECUTE },
+  { to: '/reports', label: 'Reports & Analytics', icon: BarChart3, permission: PERMISSIONS.REPORT_READ },
   { to: '/admin/leave-types', label: 'Leave Types', icon: Tags, permission: PERMISSIONS.LEAVE_TYPE_MANAGE },
   { to: '/admin/policies', label: 'Leave Policies', icon: FileText, permission: PERMISSIONS.POLICY_MANAGE },
   { to: '/admin/workflows', label: 'Approval Workflows', icon: GitBranch, permission: PERMISSIONS.POLICY_MANAGE },

@@ -23,6 +23,7 @@ import { PoliciesPage } from './features/admin/PoliciesPage';
 import { WorkflowsPage } from './features/admin/WorkflowsPage';
 import { AdminBalancesPage } from './features/admin/AdminBalancesPage';
 import { BulkImportsPage } from './features/admin/BulkImportsPage';
+import { ReportsPage } from './features/reports/ReportsPage';
 import { HolidayViewPage } from './features/calendars/HolidayViewPage';
 import { PersonalCalendarPage } from './features/calendars/PersonalCalendarPage';
 import { NotificationsPage } from './features/notifications/NotificationsPage';
@@ -231,6 +232,14 @@ export function App() {
                 element={
                   <ProtectedRoute permission={PERMISSIONS.AUDIT_READ}>
                     <AuditLogsPage />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="/reports"
+                element={
+                  <ProtectedRoute permission={PERMISSIONS.REPORT_READ}>
+                    <ReportsPage />
                   </ProtectedRoute>
                 }
               />

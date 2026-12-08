@@ -28,6 +28,7 @@ All endpoints are served under `/api/v1`, validated with Zod, documented with Op
 
 ### Standard Headers
 - `Authorization: Bearer <accessToken>` (or HttpOnly cookie session)
+- `X-CSRF-Token: <signedToken>` (required alongside `elms_csrf` cookie on cookie-authenticated state-changing requests such as `POST /auth/refresh`)
 - `Idempotency-Key: <uuid>` (required on `POST /leaves`, `POST /approvals/:id/*`, `POST /balances/adjustments`)
 - `X-Organization-Id: <uuid>` (optional; only honored for authorized multi-org Super Admins)
 
@@ -39,6 +40,7 @@ All endpoints are served under `/api/v1`, validated with Zod, documented with Op
 ## 2. Endpoint Groups by Module
 
 ### Authentication (`/api/v1/auth`)
+- `GET /auth/csrf` — Issue signed `elms_csrf` cookie & token for SPA double-submit CSRF protection
 - `POST /auth/register` — Optional self-registration (when enabled by org settings)
 - `POST /auth/verify-email` — Verify invitation or self-registration token
 - `POST /auth/activate` — Activate admin-invited account & set password
@@ -85,7 +87,7 @@ All endpoints are served under `/api/v1`, validated with Zod, documented with Op
 - `POST /leaves/:id/modify` — Submit modification request on approved leave (`leave_modification_requests` preserving `original_snapshot_json`)
 - `GET /leaves/:id/history`
 - `POST /leaves/:id/comments` — Add comment or reply to info request
-- `POST /leaves/:id/attachments` & `GET /leaves/:id/attachments/:attachmentId/download` (short-lived authorized stream/URL)
+- `POST /leaves/:id/attachments` & `GET /leaves/:id/attachments/:attachmentId/download` (authorized stream by default, or `?delivery=signed-url` for short-lived private S3 presigned URL when `STORAGE_DRIVER=s3`)
 
 ### Approvals, Workflows & Delegations (`/api/v1/admin/workflows`, `/api/v1/approvals`)
 - `GET/POST /admin/workflows`, `GET/PATCH /admin/workflows/:id`, `PATCH /admin/workflows/:id/status` — Configure single, sequential, parallel, and conditional workflows with SLA rules
@@ -113,7 +115,7 @@ All endpoints are served under `/api/v1`, validated with Zod, documented with Op
 - `GET /dashboard/employee` — Employee dashboard summary, balances, recent requests, upcoming leaves & holidays
 - `GET /calendars/personal`, `GET /calendars/team`, `GET /calendars/holidays`
 - `GET /notifications`, `GET /notifications/unread-count`, `PATCH /notifications/:id/read`, `POST /notifications/read-all`, `GET/PUT /notifications/preferences`, `GET/PUT /notifications/templates/:eventKey`, `GET /notifications/email-logs`
-- `GET /reports/utilization`, `/reports/department-summary`, `/reports/absence-trends`, `/reports/pending-approvals`, `/reports/encashment`, `POST /reports/export` (CSV/PDF)
+- `GET /reports/personal-statement`, `/reports/utilization`, `/reports/team-utilization`, `/reports/department-summary`, `/reports/absence-trends`, `/reports/pending-approvals`, `/reports/encashment`, `POST /reports/export` (sync/async CSV & PDF), `GET /reports/exports`, `GET /reports/exports/:jobId`, `GET /reports/exports/:jobId/download` (supports `?delivery=signed-url` when `STORAGE_DRIVER=s3`)
 - `GET /imports`, `GET /imports/templates/:importType`, `GET /imports/export/employees`, `POST /imports/preview`, `POST /imports/confirm`, `GET /imports/:jobId`, `GET /imports/:jobId/errors`
 - `GET /audit-logs` (read-only, permission-restricted)
 - `GET/PATCH /admin/settings`

@@ -200,5 +200,35 @@ export const openApiSpec = {
     '/imports/{jobId}/errors': {
       get: { summary: 'Get row-level import errors (JSON or CSV)', responses: { '200': { description: 'Import errors' } } },
     },
+    '/reports/personal-statement': {
+      get: { summary: 'Personal leave & balance statement reconciled with ledger', responses: { '200': { description: 'Personal statement' } } },
+    },
+    '/reports/utilization': {
+      get: { summary: 'Permission-scoped leave balance and utilization report', responses: { '200': { description: 'Utilization report' } } },
+    },
+    '/reports/team-utilization': {
+      get: { summary: 'Manager/HR team utilization and overlapping absence detector', responses: { '200': { description: 'Team utilization' } } },
+    },
+    '/reports/department-summary': {
+      get: { summary: 'Department-level leave utilization and status breakdown', responses: { '200': { description: 'Department summary' } } },
+    },
+    '/reports/absence-trends': {
+      get: { summary: 'Monthly and annual absence trends (paid, unpaid, WFH)', responses: { '200': { description: 'Absence trends' } } },
+    },
+    '/reports/pending-approvals': {
+      get: { summary: 'Pending approvals and SLA overdue bottleneck report', responses: { '200': { description: 'Pending approvals report' } } },
+    },
+    '/reports/encashment': {
+      get: { summary: 'Entitlement, carry-forward, expiry, and encashment report', responses: { '200': { description: 'Encashment report' } } },
+    },
+    '/reports/export': {
+      post: { summary: 'Generate sync or async CSV/PDF report export job', responses: { '201': { description: 'Export job created' } } },
+    },
+    '/reports/exports': {
+      get: { summary: 'List report export jobs', responses: { '200': { description: 'Export jobs' } } },
+    },
+    '/reports/exports/{jobId}/download': {
+      get: { summary: 'Download completed CSV or PDF report export', responses: { '200': { description: 'File stream' } } },
+    },
   },
 };

@@ -19,6 +19,30 @@ let accessTokenRef: string | null = null;
 let refreshPromise: Promise<string | null> | null = null;
 let onUnauthorizedCallback: (() => void) | null = null;
 
+function readCsrfCookie(): string | null {
+  if (typeof document === 'undefined') return null;
+  const match = document.cookie
+    .split('; ')
+    .find((row) => row.startsWith('elms_csrf='));
+  return match ? decodeURIComponent(match.slice('elms_csrf='.length)) : null;
+}
+
+async function ensureCsrfToken(): Promise<string | null> {
+  const existing = readCsrfCookie();
+  if (existing) return existing;
+  try {
+    const res = await fetch(`${API_BASE}/auth/csrf`, {
+      method: 'GET',
+      credentials: 'include',
+    });
+    if (!res.ok) return readCsrfCookie();
+    const json = (await res.json()) as ApiSuccessResponse<{ csrfToken?: string }>;
+    return json.data?.csrfToken ?? readCsrfCookie();
+  } catch {
+    return null;
+  }
+}
+
 export function setAccessToken(token: string | null): void {
   accessTokenRef = token;
 }
@@ -35,10 +59,14 @@ async function attemptTokenRefresh(): Promise<string | null> {
   if (!refreshPromise) {
     refreshPromise = (async () => {
       try {
+        const csrfToken = await ensureCsrfToken();
         const res = await fetch(`${API_BASE}/auth/refresh`, {
           method: 'POST',
           credentials: 'include',
-          headers: { 'Content-Type': 'application/json' },
+          headers: {
+            'Content-Type': 'application/json',
+            ...(csrfToken ? { 'X-CSRF-Token': csrfToken } : {}),
+          },
         });
         if (!res.ok) return null;
         const body = (await res.json()) as ApiSuccessResponse<{ accessToken: string }>;
@@ -60,12 +88,14 @@ export async function apiFetch<T>(
 ): Promise<ApiSuccessResponse<T>> {
   const { skipAuthRefresh, headers, ...rest } = options;
 
+  const csrfToken = readCsrfCookie();
   const execute = async (token: string | null) =>
     fetch(`${API_BASE}${path}`, {
       ...rest,
       credentials: 'include',
       headers: {
         'Content-Type': 'application/json',
+        ...(csrfToken ? { 'X-CSRF-Token': csrfToken } : {}),
         ...(token ? { Authorization: `Bearer ${token}` } : {}),
         ...(headers ?? {}),
       },
@@ -99,11 +129,13 @@ export async function apiFetch<T>(
 }
 
 export async function apiUpload<T>(path: string, formData: FormData): Promise<ApiSuccessResponse<T>> {
+  const csrfToken = readCsrfCookie();
   const execute = (token: string | null) =>
     fetch(`${API_BASE}${path}`, {
       method: 'POST',
       credentials: 'include',
       headers: {
+        ...(csrfToken ? { 'X-CSRF-Token': csrfToken } : {}),
         ...(token ? { Authorization: `Bearer ${token}` } : {}),
       },
       body: formData,

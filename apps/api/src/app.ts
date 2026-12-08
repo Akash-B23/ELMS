@@ -7,6 +7,7 @@ import { ERROR_CODES } from '@elms/shared';
 import { env } from './config/env.js';
 import { openApiSpec } from './config/openapi.js';
 import { assignRequestId, httpLogger } from './middleware/requestContext.js';
+import { csrfProtection } from './middleware/csrf.js';
 import { apiRateLimiter } from './middleware/rateLimit.js';
 import { errorHandler } from './middleware/errorHandler.js';
 import { healthRouter } from './modules/health/health.routes.js';
@@ -29,14 +30,31 @@ import { balancesRouter } from './modules/balances/balances.routes.js';
 import { notificationsRouter } from './modules/notifications/notifications.routes.js';
 import { dashboardRouter } from './modules/dashboard/dashboard.routes.js';
 import { importsRouter } from './modules/imports/imports.routes.js';
+import { reportsRouter } from './modules/reports/reports.routes.js';
 
 export function createApp() {
   const app = express();
 
+  app.disable('x-powered-by');
   app.set('trust proxy', 1);
   app.use(assignRequestId);
   app.use(httpLogger);
-  app.use(helmet());
+  app.use(
+    helmet({
+      contentSecurityPolicy: {
+        directives: {
+          defaultSrc: ["'self'"],
+          scriptSrc: ["'self'"],
+          styleSrc: ["'self'", "'unsafe-inline'"],
+          imgSrc: ["'self'", 'data:', 'blob:'],
+          connectSrc: ["'self'", env.APP_URL, env.API_URL],
+          frameAncestors: ["'none'"],
+        },
+      },
+      referrerPolicy: { policy: 'strict-origin-when-cross-origin' },
+      hsts: env.NODE_ENV === 'production' ? { maxAge: 31536000, includeSubDomains: true } : false,
+    }),
+  );
   app.use(
     cors({
       origin: env.APP_URL,
@@ -46,8 +64,12 @@ export function createApp() {
   app.use(express.json({ limit: '1mb' }));
   app.use(cookieParser(env.COOKIE_SECRET));
   app.use('/api/v1', apiRateLimiter);
+  app.use('/api/v1', csrfProtection);
 
-  app.use('/api/v1/docs', swaggerUi.serve, swaggerUi.setup(openApiSpec));
+  const swaggerEnabled = env.ENABLE_SWAGGER ?? env.NODE_ENV !== 'production';
+  if (swaggerEnabled) {
+    app.use('/api/v1/docs', swaggerUi.serve, swaggerUi.setup(openApiSpec));
+  }
   app.use('/api/v1/health', healthRouter);
   app.use('/api/v1/auth', authRouter);
   app.use('/api/v1/organizations', organizationsRouter);
@@ -68,6 +90,7 @@ export function createApp() {
   app.use('/api/v1/notifications', notificationsRouter);
   app.use('/api/v1/dashboard', dashboardRouter);
   app.use('/api/v1/imports', importsRouter);
+  app.use('/api/v1/reports', reportsRouter);
 
   app.use((req, res) => {
     res.status(404).json({

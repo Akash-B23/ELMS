@@ -1,0 +1,89 @@
+name: ELMS CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: elms
+          POSTGRES_PASSWORD: elms_dev_password
+          POSTGRES_DB: elms_test
+        ports:
+          - 55432:5432
+        options: >-
+          --health-cmd="pg_isready -U elms -d elms_test"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
+
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd="redis-cli ping"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
+
+    env:
+      NODE_ENV: test
+      DATABASE_URL: postgresql://elms:elms_dev_password@127.0.0.1:55432/elms_test?schema=public
+      REDIS_URL: redis://127.0.0.1:6379
+      JWT_ACCESS_SECRET: ci-access-secret-must-be-at-least-32-chars-long
+      JWT_REFRESH_SECRET: ci-refresh-secret-must-be-at-least-32-chars-long
+      COOKIE_SECRET: ci-cookie-secret-must-be-at-least-32-chars-long
+      ENCRYPTION_KEY: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+      ALLOW_DEV_SEED: "true"
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.24.0
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Generate Prisma client & run migrations
+        run: |
+          pnpm db:generate
+          pnpm --filter @elms/api db:migrate:deploy
+          pnpm --filter @elms/api db:seed
+
+      - name: Typecheck & Build
+        run: |
+          pnpm typecheck
+          pnpm build
+
+      - name: Unit & Integration Tests
+        run: |
+          pnpm --filter @elms/api test:unit
+          pnpm --filter @elms/api test:integration
+
+      - name: Install Playwright Chromium & Run E2E Tests
+        run: |
+          npx playwright install --with-deps chromium
+          pnpm test:e2e
+
+      - name: Build Production Docker Images
+        run: |
+          docker build -f apps/api/Dockerfile --target api -t elms-api:ci .
+          docker build -f apps/api/Dockerfile --target worker -t elms-worker:ci .
+          docker build -f apps/web/Dockerfile -t elms-web:ci .

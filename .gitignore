@@ -13,10 +13,13 @@ coverage/
 # Environment & secrets
 .env
 .env.local
+.env.production
 .env.*.local
 !.env.example
+!.env.production.example
 
-# Uploads & logs
+# Backups, uploads & logs
+backups/
 uploads/
 logs/
 *.log

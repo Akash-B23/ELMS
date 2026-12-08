@@ -1,5 +1,6 @@
 import type { Request, Response } from 'express';
 import { env } from '../../config/env.js';
+import { clearCsrfCookie, issueCsrfCookie } from '../../middleware/csrf.js';
 import { sendSuccess } from '../../utils/response.js';
 import * as authService from './auth.service.js';
 
@@ -42,6 +43,11 @@ export async function activateHandler(req: Request, res: Response) {
   sendSuccess(res, result);
 }
 
+export async function csrfTokenHandler(_req: Request, res: Response) {
+  const csrfToken = issueCsrfCookie(res);
+  sendSuccess(res, { csrfToken });
+}
+
 export async function loginHandler(req: Request, res: Response) {
   const result = await authService.login(req.body, requestMeta(req));
   if (result.mfaRequired) {
@@ -49,9 +55,11 @@ export async function loginHandler(req: Request, res: Response) {
     return;
   }
   setRefreshCookie(res, result.refreshToken, result.expiresAt);
+  const csrfToken = issueCsrfCookie(res);
   sendSuccess(res, {
     mfaRequired: false,
     accessToken: result.accessToken,
+    csrfToken,
     user: result.user,
   });
 }
@@ -59,8 +67,10 @@ export async function loginHandler(req: Request, res: Response) {
 export async function verifyMfaLoginHandler(req: Request, res: Response) {
   const result = await authService.verifyMfaChallenge(req.body, requestMeta(req));
   setRefreshCookie(res, result.refreshToken, result.expiresAt);
+  const csrfToken = issueCsrfCookie(res);
   sendSuccess(res, {
     accessToken: result.accessToken,
+    csrfToken,
     user: result.user,
   });
 }
@@ -69,7 +79,8 @@ export async function refreshHandler(req: Request, res: Response) {
   const token = (req.cookies?.[REFRESH_COOKIE_NAME] as string | undefined) || req.body?.refreshToken;
   const result = await authService.refreshSession(token, requestMeta(req));
   setRefreshCookie(res, result.refreshToken, result.expiresAt);
-  sendSuccess(res, { accessToken: result.accessToken });
+  const csrfToken = issueCsrfCookie(res);
+  sendSuccess(res, { accessToken: result.accessToken, csrfToken });
 }
 
 export async function logoutHandler(req: Request, res: Response) {
@@ -77,12 +88,14 @@ export async function logoutHandler(req: Request, res: Response) {
     await authService.logoutSession(req.auth.sessionId, req.auth.userId, req.auth.organizationId);
   }
   clearRefreshCookie(res);
+  clearCsrfCookie(res);
   sendSuccess(res, { loggedOut: true });
 }
 
 export async function logoutAllHandler(req: Request, res: Response) {
   await authService.logoutAllSessions(req.auth!.userId, req.auth!.organizationId);
   clearRefreshCookie(res);
+  clearCsrfCookie(res);
   sendSuccess(res, { loggedOutAll: true });
 }
 

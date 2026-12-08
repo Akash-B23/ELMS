@@ -2,7 +2,7 @@
 
 A secure, multi-tenant, policy-driven **Enterprise Leave Management System** built in **8 incremental phases** with **React, TypeScript, Node.js, Express, and PostgreSQL**.
 
-> **Status**: Phases 1–5 implemented (Foundation, Configuration, Leave & Ledger Engine, Approval Workflow Engine, and Employee Experience & Notification Engine).
+> **Status**: Phases 1–8 implemented (Foundation, Configuration, Leave & Ledger Engine, Approval Workflow Engine, Employee Experience & Notification Engine, HR Administration, Reporting & Analytics, and Production Readiness).
 
 ## Tech Stack
 
@@ -67,6 +67,17 @@ ELMS isolates its four most business-critical domains into independent backend m
 4. Start API & Web dev servers:
    ```bash
    pnpm dev
+   ```
+5. Run verification & E2E suites:
+   ```bash
+   pnpm typecheck && pnpm build
+   pnpm --filter @elms/api test:unit
+   pnpm --filter @elms/api test:integration
+   pnpm test:e2e
+   ```
+6. Production stack (`api`, `worker`, `web` Nginx, Postgres, Redis, MinIO):
+   ```bash
+   docker compose -f docker-compose.prod.yml up --build -d
    ```
 
 ### Dev-Only Demo Accounts (`acme-enterprise`)

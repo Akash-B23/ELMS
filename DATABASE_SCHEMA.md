@@ -74,13 +74,14 @@ All tables reside in PostgreSQL and are managed via **Prisma ORM** (`apps/api/pr
 51. `audit_logs` — Append-only (`id`, `organization_id`, `actor_id?`, `action`, `entity_type`, `entity_id`, `old_values_json?`, `new_values_json?`, `reason?`, `ip_address?`, `user_agent?`, `request_id?`, `created_at`).
 52. `import_jobs` — (`id`, `organization_id`, `import_type` (`EMPLOYEES|OPENING_BALANCES|HOLIDAYS|EMPLOYEE_UPDATES`), `file_name`, `status`, `total_rows`, `valid_rows`, `failed_rows`, `created_by`, `created_at`).
 53. `import_errors` — (`id`, `import_job_id`, `row_number`, `field?`, `error_message`, `raw_row_json`).
-54. `export_jobs` — (`id`, `organization_id`, `export_type`, `format` (`CSV|PDF`), `filters_json`, `status`, `storage_key?`, `created_by`, `created_at`).
+54. `export_jobs` — (`id`, `organization_id`, `report_type`, `format` (`CSV|PDF`), `scope`, `filters_json`, `status` (`PENDING|PROCESSING|COMPLETED|FAILED`), `file_name?`, `mime_type?`, `size_bytes?`, `storage_key?`, `row_count?`, `error_message?`, `created_by`, `completed_at?`, `created_at`).
 55. `integration_configurations` — Future HRMS/Payroll/SSO/Webhook endpoints (`id`, `organization_id`, `provider`, `config_encrypted`, `is_active`).
 
 ---
 
 ## 2. Indexing & Concurrency Highlights
 
-- **Composite Tenant Indexes**: `(organization_id, status)`, `(organization_id, employee_id, start_date, end_date)`, `(organization_id, created_at DESC)`.
+- **Composite Tenant Indexes**: `(organization_id, status)`, `(organization_id, status, start_date, end_date)`, `(organization_id, employee_id, start_date, end_date)`, `(organization_id, created_at DESC)`, `(organization_id, deleted_at, employment_status)`, `(organization_id, leave_year, leave_type_id)`.
+- **Append-Only Immutability**: PostgreSQL `BEFORE UPDATE` triggers (`trg_audit_logs_prevent_update`, `trg_leave_balance_transactions_prevent_update`) enforce row immutability at the database layer.
 - **Overlap Detection**: Partial/filtered queries on `leave_applications` where `status NOT IN ('REJECTED','CANCELLED','REVOKED','EXPIRED','WITHDRAWN','DRAFT')` and `daterange` overlap.
 - **Ledger Locking**: Acquire `SELECT * FROM leave_balance_accounts WHERE id = $1 FOR UPDATE` inside `prisma.$transaction` before reading available balance and inserting into `leave_balance_transactions`.

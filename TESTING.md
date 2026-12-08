@@ -33,4 +33,14 @@ pnpm typecheck
 pnpm build
 pnpm --filter @elms/api test:unit
 pnpm --filter @elms/api test:integration
+pnpm test:e2e
+```
+
+## 4. Load & Concurrency Stress Testing (`k6` & Node Benchmark)
+
+Run the k6 stress script or the zero-dependency Node HTTP benchmark against a running API instance:
+
+```bash
+k6 run apps/api/tests/load/elms-stress.k6.js
+node scripts/load-benchmark.mjs
 ```

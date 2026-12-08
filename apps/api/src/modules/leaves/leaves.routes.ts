@@ -2,6 +2,7 @@ import { Router } from 'express';
 import multer from 'multer';
 import { PERMISSIONS, uuidParamSchema } from '@elms/shared';
 import { authenticate, requirePermission, resolveTenant } from '../../middleware/auth.js';
+import { uploadRateLimiter } from '../../middleware/rateLimit.js';
 import { validateRequest } from '../../middleware/validate.js';
 import { MAX_ATTACHMENT_BYTES } from '../../utils/storage.js';
 import {
@@ -120,6 +121,7 @@ leavesRouter.post(
 leavesRouter.post(
   '/:id/attachments',
   requirePermission(PERMISSIONS.LEAVE_APPLY),
+  uploadRateLimiter,
   validateRequest({ params: uuidParamSchema }),
   upload.single('file'),
   uploadLeaveAttachmentController,
