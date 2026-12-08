@@ -215,7 +215,7 @@ export async function runProductionBootstrap(
       adminEmployeeProfileId: adminProfile.id,
       adminEmail: adminUser.officialEmail,
     };
-  });
+  }, { maxWait: 10000, timeout: 60000 });
 }
 
 async function main() {

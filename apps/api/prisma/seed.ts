@@ -597,28 +597,31 @@ async function main() {
     { code: 'UNPAID', days: 0, allowProbation: true },
   ];
 
-  await prisma.$transaction(async (tx) => {
-    for (const emp of seededProfiles) {
-      for (const grant of openingGrants) {
-        if (emp.employmentStatus === EmploymentStatus.PROBATION && !grant.allowProbation) continue;
-        const ltId = leaveTypeMap.get(grant.code);
-        if (!ltId) continue;
+  for (const emp of seededProfiles) {
+    for (const grant of openingGrants) {
+      if (emp.employmentStatus === EmploymentStatus.PROBATION && !grant.allowProbation) continue;
+      const ltId = leaveTypeMap.get(grant.code);
+      if (!ltId) continue;
 
-        await postLedgerTransaction(tx, {
-          organizationId: org.id,
-          employeeId: emp.id,
-          leaveTypeId: ltId,
-          leaveYear: 2026,
-          txType: LedgerTxType.OPENING,
-          amount: grant.days,
-          periodKey: 'OPENING-2026',
-          idempotencyKey: `seed:opening:${org.id}:${emp.id}:${ltId}:2026`,
-          reason: 'Initial 2026 annual leave balance opening entry',
-          actorId: null,
-        });
-      }
+      await prisma.$transaction(
+        async (tx) => {
+          await postLedgerTransaction(tx, {
+            organizationId: org.id,
+            employeeId: emp.id,
+            leaveTypeId: ltId,
+            leaveYear: 2026,
+            txType: LedgerTxType.OPENING,
+            amount: grant.days,
+            periodKey: 'OPENING-2026',
+            idempotencyKey: `seed:opening:${org.id}:${emp.id}:${ltId}:2026`,
+            reason: 'Initial 2026 annual leave balance opening entry',
+            actorId: null,
+          });
+        },
+        { maxWait: 10000, timeout: 30000 },
+      );
     }
-  });
+  }
 
   // 9. Phase 4 Seed: Department Heads & Default Approval Workflows
   const engDeptId = deptMap.get('ENG');
