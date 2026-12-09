@@ -2,7 +2,7 @@
 
 A secure, multi-tenant, policy-driven **Enterprise Leave Management System** built in **8 incremental phases** with **React, TypeScript, Node.js, Express, and PostgreSQL**.
 
-> **Status**: Phases 1–8 implemented (Foundation, Configuration, Leave & Ledger Engine, Approval Workflow Engine, Employee Experience & Notification Engine, HR Administration, Reporting & Analytics, and Production Readiness).
+> **Status**: All 8 Phases Complete & Production-Ready (Foundation, Configuration, Leave & Ledger Engine, Approval Workflow Engine, Employee Experience & Notification Engine, HR Administration, Reporting & Analytics, and Security/Deployment Hardening).
 
 ## Tech Stack
 
@@ -46,11 +46,7 @@ ELMS isolates its four most business-critical domains into independent backend m
 7. **Phase 7 — Reporting & Analytics**: Employee/Manager/HR analytics dashboards, utilization/absence trends, and permission-scoped CSV/PDF exports.
 8. **Phase 8 — Production Readiness**: Security hardening, full concurrency/E2E suite, performance tuning, observability, and staging/production deployment runbooks.
 
-## Development Seed & Demo Credentials (Phase 1)
-
-> **Security Warning**: Development seed credentials exist strictly for local `development` environments (`ALLOW_DEV_SEED=true` and `NODE_ENV !== production`) and must **never** be seeded or enabled in `production`.
-
-### Quick Start (Local Development)
+## Getting Started (Local Development)
 
 1. Start infrastructure services:
    ```bash
@@ -75,19 +71,51 @@ ELMS isolates its four most business-critical domains into independent backend m
    pnpm --filter @elms/api test:integration
    pnpm test:e2e
    ```
-6. Production stack (`api`, `worker`, `web` Nginx, Postgres, Redis, MinIO):
+   *(On Windows PowerShell, use `pnpm.cmd` if `pnpm.ps1` is blocked by execution policy.)*
+
+## Production & Cloud Deployment
+
+### Option A: Docker Compose Production Stack
+1. Generate production secrets and configure [.env.production](.env.production.example):
    ```bash
-   docker compose -f docker-compose.prod.yml up --build -d
+   node scripts/generate-prod-env.mjs
+   ```
+2. Start the full containerized stack (`postgres`, `redis`, `minio`, `api`, `worker`, `web` Nginx):
+   ```bash
+   docker compose --env-file .env.production -f docker-compose.prod.yml up --build -d
+   ```
+3. Run forward-only migrations, S3 bucket setup, and clean organization/Super Admin bootstrap (never run `db:seed` in production):
+   ```bash
+   pnpm --filter @elms/api db:migrate:deploy
+   node scripts/init-s3-bucket.mjs --verify
+   pnpm --filter @elms/api db:bootstrap:prod
+   ```
+   See [DEPLOYMENT.md](DEPLOYMENT.md) for TLS (`nginx/nginx.tls.conf`), required `BOOTSTRAP_*` variables, backups (`scripts/backup-db.sh`), and restore drills (`scripts/restore-db.sh`).
+
+### Option B: Free-Tier Cloud Deployment (Neon + Render)
+ELMS includes a ready-to-import [render.yaml](render.yaml) Blueprint (Static React SPA + `/api/v1/*` proxy rewrite + Docker Express API) paired with a free **Neon** PostgreSQL database:
+1. Create a Neon project and apply migrations (`pnpm --filter @elms/api db:migrate:deploy`) + `db:bootstrap:prod` (or `db:seed` for a demo database).
+2. Import [render.yaml](render.yaml) as a Render Blueprint and provide `DATABASE_URL` and a 64-hex-char `ENCRYPTION_KEY`.
+3. Verify the live deployment in one command:
+   ```bash
+   pnpm verify:live https://elms-web.onrender.com
+   ```
+   Or run the full Playwright E2E suite against the live URL:
+   ```powershell
+   $env:E2E_BASE_URL="https://elms-web.onrender.com"
+   pnpm.cmd test:e2e
    ```
 
-### Dev-Only Demo Accounts (`acme-enterprise`)
+## Development Seed & Demo Accounts (`acme-enterprise`)
+
+> **Security Warning**: Development seed credentials exist strictly for local `development` or non-production demo environments (`ALLOW_DEV_SEED=true` and `NODE_ENV !== production`) and must **never** be seeded or enabled in `production`.
 
 All dev accounts use password: `ElmsDev@2026!` (login works via official email OR employee ID).
 
-| Role | Email | Employee ID | Department |
-| --- | --- | --- | --- |
-| Super Admin | `superadmin@acme.local` | `EMP-0001` | Operations |
-| HR Admin | `hradmin@acme.local` | `EMP-0002` | Human Resources |
-| Manager | `manager@acme.local` | `EMP-0003` | Engineering |
-| Employee | `employee@acme.local` | `EMP-0004` | Engineering |
-| Employee (Probation) | `finance.employee@acme.local` | `EMP-0005` | Finance |
+| Role | Email | Employee ID | Department | Reports To |
+| --- | --- | --- | --- | --- |
+| Super Admin | `superadmin@acme.local` | `EMP-0001` | Operations | — (Routes to HR Admin) |
+| HR Admin | `hradmin@acme.local` | `EMP-0002` | Human Resources | — (Org-wide approval queue) |
+| Manager | `manager@acme.local` | `EMP-0003` | Engineering | `EMP-0001` (Super Admin) |
+| Employee | `employee@acme.local` | `EMP-0004` | Engineering | `EMP-0003` (Manager) |
+| Employee (Probation) | `finance.employee@acme.local` | `EMP-0005` | Finance | — (Routes to HR Admin) |

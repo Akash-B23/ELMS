@@ -34,6 +34,14 @@ pnpm build
 pnpm --filter @elms/api test:unit
 pnpm --filter @elms/api test:integration
 pnpm test:e2e
+pnpm verify:live https://elms-web.onrender.com
+```
+
+To run the Playwright browser E2E suite directly against a deployed environment:
+
+```powershell
+$env:E2E_BASE_URL="https://elms-web.onrender.com"
+pnpm.cmd test:e2e
 ```
 
 ## 4. Load & Concurrency Stress Testing (`k6` & Node Benchmark)

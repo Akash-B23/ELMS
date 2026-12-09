@@ -12,6 +12,7 @@
     "lint": "pnpm -r lint",
     "test": "pnpm -r test",
     "test:e2e": "playwright test",
+    "verify:live": "node scripts/verify-live.mjs",
     "db:migrate": "pnpm --filter @elms/api db:migrate",
     "db:seed": "pnpm --filter @elms/api db:seed",
     "db:generate": "pnpm --filter @elms/api db:generate"
