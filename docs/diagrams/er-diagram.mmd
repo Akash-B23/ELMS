@@ -1,0 +1,474 @@
+erDiagram
+  organizations {
+    uuid id PK
+    varchar slug UK
+    varchar code UK
+    org_status status
+  }
+  organization_settings {
+    uuid id PK
+    uuid organization_id FK
+  }
+  users {
+    uuid id PK
+    uuid organization_id FK
+    varchar official_email
+    varchar employee_code_login
+    account_status status
+  }
+  verification_tokens {
+    uuid id PK
+    uuid organization_id FK
+    uuid user_id FK
+    token_purpose purpose
+    varchar token_hash UK
+  }
+  user_sessions {
+    uuid id PK
+    uuid organization_id FK
+    uuid user_id FK
+    uuid family_id
+  }
+  login_attempts {
+    uuid id PK
+    uuid organization_id FK
+    uuid user_id FK
+    boolean success
+  }
+  departments {
+    uuid id PK
+    uuid organization_id FK
+    uuid parent_department_id FK
+    uuid head_employee_id
+    varchar code
+  }
+  designations {
+    uuid id PK
+    uuid organization_id FK
+    varchar code
+    int level
+  }
+  locations {
+    uuid id PK
+    uuid organization_id FK
+    varchar code
+    varchar timezone
+  }
+  employment_types {
+    uuid id PK
+    uuid organization_id FK
+    varchar code
+  }
+  employee_profiles {
+    uuid id PK
+    uuid organization_id FK
+    uuid user_id FK
+    uuid employment_type_id FK
+    uuid department_id FK
+    uuid designation_id FK
+    uuid location_id FK
+    uuid work_schedule_id FK
+    uuid holiday_calendar_id FK
+    uuid leave_policy_id FK
+    varchar employee_id
+  }
+  reporting_relationships {
+    uuid id PK
+    uuid organization_id FK
+    uuid employee_id FK
+    uuid manager_id FK
+    relationship_type relationship_type
+  }
+  employee_employment_history {
+    uuid id PK
+    uuid organization_id FK
+    uuid employee_id FK
+    uuid changed_by FK
+    varchar change_type
+  }
+  roles {
+    uuid id PK
+    uuid organization_id FK
+    varchar code
+    boolean is_system
+  }
+  permissions {
+    uuid id PK
+    varchar code UK
+    varchar module
+  }
+  role_permissions {
+    uuid role_id PK,FK
+    uuid permission_id PK,FK
+    data_scope scope
+  }
+  user_roles {
+    uuid id PK
+    uuid organization_id FK
+    uuid user_id FK
+    uuid role_id FK
+    uuid assigned_by FK
+  }
+  audit_logs {
+    uuid id PK
+    uuid organization_id FK
+    uuid actor_id FK
+    varchar action
+    varchar entity_type
+    varchar entity_id
+  }
+  working_calendars {
+    uuid id PK
+    uuid organization_id FK
+    varchar code
+    schedule_type schedule_type
+  }
+  working_calendar_days {
+    uuid id PK
+    uuid working_calendar_id FK
+    int day_index
+    boolean is_working
+  }
+  holiday_calendars {
+    uuid id PK
+    uuid organization_id FK
+    uuid location_id FK
+    varchar code
+    int year
+  }
+  holidays {
+    uuid id PK
+    uuid organization_id FK
+    uuid holiday_calendar_id FK
+    date date
+    holiday_type holiday_type
+  }
+  leave_types {
+    uuid id PK
+    uuid organization_id FK
+    varchar code
+    leave_category category
+  }
+  leave_policies {
+    uuid id PK
+    uuid organization_id FK
+    varchar code
+  }
+  leave_policy_versions {
+    uuid id PK
+    uuid organization_id FK
+    uuid policy_id FK
+    int version_number
+    policy_version_status status
+  }
+  leave_policy_leave_types {
+    uuid id PK
+    uuid policy_version_id FK
+    uuid leave_type_id FK
+    uuid approval_workflow_id FK
+  }
+  leave_entitlements {
+    uuid id PK
+    uuid organization_id FK
+    uuid policy_leave_type_id FK
+    uuid employment_type_id FK
+  }
+  leave_accrual_rules {
+    uuid id PK
+    uuid policy_leave_type_id FK
+    accrual_frequency frequency
+  }
+  leave_carry_forward_rules {
+    uuid id PK
+    uuid policy_leave_type_id FK
+    boolean enabled
+  }
+  leave_encashment_rules {
+    uuid id PK
+    uuid policy_leave_type_id FK
+    boolean enabled
+  }
+  employee_leave_policies {
+    uuid id PK
+    uuid organization_id FK
+    uuid employee_id FK
+    uuid policy_id FK
+    uuid assigned_by FK
+  }
+  leave_balance_accounts {
+    uuid id PK
+    uuid organization_id FK
+    uuid employee_id FK
+    uuid leave_type_id FK
+    int leave_year
+    decimal available_balance
+  }
+  leave_balance_transactions {
+    uuid id PK
+    uuid organization_id FK
+    uuid balance_account_id FK
+    uuid employee_id FK
+    uuid leave_type_id FK
+    uuid leave_application_id FK
+    uuid reversed_transaction_id FK
+    uuid actor_id FK
+    ledger_tx_type tx_type
+  }
+  leave_applications {
+    uuid id PK
+    uuid organization_id FK
+    uuid employee_id FK
+    uuid leave_type_id FK
+    uuid policy_version_id FK
+    uuid handover_person_id FK
+    varchar reference_number
+    leave_application_status status
+  }
+  leave_application_days {
+    uuid id PK
+    uuid leave_application_id FK
+    date date
+    day_classification day_type
+  }
+  leave_attachments {
+    uuid id PK
+    uuid organization_id FK
+    uuid leave_application_id FK
+    uuid uploaded_by FK
+    varchar storage_key
+  }
+  leave_application_history {
+    uuid id PK
+    uuid organization_id FK
+    uuid leave_application_id FK
+    uuid actor_id FK
+    leave_application_status to_status
+  }
+  leave_application_comments {
+    uuid id PK
+    uuid organization_id FK
+    uuid leave_application_id FK
+    uuid author_id FK
+    comment_visibility visibility
+  }
+  leave_cancellation_requests {
+    uuid id PK
+    uuid organization_id FK
+    uuid leave_application_id FK
+    uuid requested_by FK
+    uuid reviewed_by FK
+    leave_change_request_status status
+  }
+  leave_modification_requests {
+    uuid id PK
+    uuid organization_id FK
+    uuid leave_application_id FK
+    uuid requested_by FK
+    uuid reviewed_by FK
+    leave_change_request_status status
+  }
+  approval_workflows {
+    uuid id PK
+    uuid organization_id FK
+    varchar code
+    boolean is_default
+  }
+  approval_workflow_steps {
+    uuid id PK
+    uuid workflow_id FK
+    int step_order
+    approval_mode mode
+    approver_type approver_type
+  }
+  approval_assignments {
+    uuid id PK
+    uuid organization_id FK
+    uuid leave_application_id FK
+    uuid assigned_approver_id FK
+    uuid delegated_from_id FK
+    approval_assignment_status status
+  }
+  approval_actions {
+    uuid id PK
+    uuid organization_id FK
+    uuid assignment_id FK
+    uuid leave_application_id FK
+    uuid actor_id FK
+    approval_action_type action
+  }
+  approval_delegations {
+    uuid id PK
+    uuid organization_id FK
+    uuid delegator_id FK
+    uuid delegate_id FK
+    uuid created_by FK
+  }
+  approval_escalations {
+    uuid id PK
+    uuid organization_id FK
+    uuid assignment_id FK
+    uuid leave_application_id FK
+    uuid escalated_from_id FK
+    uuid escalated_to_id FK
+  }
+  notification_templates {
+    uuid id PK
+    uuid organization_id FK
+    varchar event_key
+    notification_channel channel
+  }
+  notifications {
+    uuid id PK
+    uuid organization_id FK
+    uuid user_id FK
+    varchar event_key
+    boolean is_read
+  }
+  email_logs {
+    uuid id PK
+    uuid organization_id FK
+    varchar dedupe_key
+    email_delivery_status status
+  }
+  notification_preferences {
+    uuid id PK
+    uuid organization_id FK
+    uuid user_id FK
+    varchar event_key
+  }
+  scheduled_jobs {
+    uuid id PK
+    uuid organization_id FK
+    varchar job_type
+    varchar period_key
+  }
+  leave_adjustments {
+    uuid id PK
+    uuid organization_id FK
+    uuid employee_id FK
+    uuid leave_type_id FK
+    uuid ledger_tx_id FK
+    uuid actor_id FK
+  }
+  leave_encashment_requests {
+    uuid id PK
+    uuid organization_id FK
+    uuid employee_id FK
+    uuid leave_type_id FK
+    uuid reviewed_by FK
+    uuid ledger_tx_id FK
+    encashment_status status
+  }
+  import_jobs {
+    uuid id PK
+    uuid organization_id FK
+    uuid created_by FK
+    uuid confirmed_by FK
+    import_type import_type
+    import_job_status status
+  }
+  import_errors {
+    uuid id PK
+    uuid organization_id FK
+    uuid import_job_id FK
+    int row_number
+  }
+  export_jobs {
+    uuid id PK
+    uuid organization_id FK
+    uuid created_by FK
+    export_report_type report_type
+    export_format format
+  }
+
+  organizations ||--o| organization_settings : "configures"
+  organizations ||--o{ users : "owns"
+  organizations ||--o{ departments : "owns"
+  organizations ||--o{ designations : "owns"
+  organizations ||--o{ locations : "owns"
+  organizations ||--o{ employment_types : "owns"
+  organizations ||--o{ employee_profiles : "owns"
+  organizations ||--o{ roles : "defines"
+  organizations ||--o{ working_calendars : "owns"
+  organizations ||--o{ holiday_calendars : "owns"
+  organizations ||--o{ leave_types : "owns"
+  organizations ||--o{ leave_policies : "owns"
+  organizations ||--o{ approval_workflows : "owns"
+  organizations ||--o{ audit_logs : "records"
+  organizations ||--o{ scheduled_jobs : "tracks"
+  organizations ||--o{ notification_templates : "owns"
+  organizations ||--o{ email_logs : "logs"
+  organizations ||--o{ import_jobs : "tracks"
+  organizations ||--o{ export_jobs : "tracks"
+
+  users ||--o| employee_profiles : "linked_to"
+  users ||--o{ user_sessions : "holds"
+  users ||--o{ verification_tokens : "receives"
+  users ||--o{ login_attempts : "attempts"
+  users ||--o{ user_roles : "assigned"
+  users ||--o{ notifications : "receives"
+  users ||--o{ notification_preferences : "configures"
+
+  roles ||--o{ role_permissions : "grants"
+  permissions ||--o{ role_permissions : "referenced_by"
+  roles ||--o{ user_roles : "assigned_via"
+
+  departments ||--o{ departments : "parent_of"
+  departments ||--o{ employee_profiles : "contains"
+  designations ||--o{ employee_profiles : "classifies"
+  locations ||--o{ employee_profiles : "hosts"
+  locations ||--o{ holiday_calendars : "scoped_to"
+  employment_types ||--o{ employee_profiles : "categorizes"
+  employment_types ||--o{ leave_entitlements : "qualifies"
+
+  employee_profiles ||--o{ reporting_relationships : "reports_to"
+  employee_profiles ||--o{ reporting_relationships : "manages"
+  employee_profiles ||--o{ employee_employment_history : "logs_changes"
+  employee_profiles ||--o{ employee_leave_policies : "assigned"
+  employee_profiles ||--o{ leave_balance_accounts : "owns"
+  employee_profiles ||--o{ leave_balance_transactions : "affects"
+  employee_profiles ||--o{ leave_applications : "submits"
+  employee_profiles ||--o{ leave_adjustments : "adjusted_for"
+  employee_profiles ||--o{ leave_encashment_requests : "requests"
+
+  working_calendars ||--o{ working_calendar_days : "defines"
+  working_calendars ||--o{ employee_profiles : "schedules"
+  holiday_calendars ||--o{ holidays : "contains"
+  holiday_calendars ||--o{ employee_profiles : "assigned_to"
+
+  leave_policies ||--o{ leave_policy_versions : "versions"
+  leave_policies ||--o{ employee_leave_policies : "assigned_via"
+  leave_policies ||--o{ employee_profiles : "current_policy"
+  leave_policy_versions ||--o{ leave_policy_leave_types : "configures"
+  leave_policy_versions ||--o{ leave_applications : "snapshotted_by"
+  leave_types ||--o{ leave_policy_leave_types : "configured_in"
+  leave_types ||--o{ leave_balance_accounts : "tracked_in"
+  leave_types ||--o{ leave_applications : "requested_for"
+  leave_policy_leave_types ||--o{ leave_entitlements : "tiers"
+  leave_policy_leave_types ||--o| leave_accrual_rules : "accrues_via"
+  leave_policy_leave_types ||--o| leave_carry_forward_rules : "carries_via"
+  leave_policy_leave_types ||--o| leave_encashment_rules : "encashes_via"
+  approval_workflows ||--o{ leave_policy_leave_types : "overrides_routing"
+
+  leave_balance_accounts ||--o{ leave_balance_transactions : "appends"
+  leave_balance_transactions ||--o{ leave_balance_transactions : "reversed_by"
+  leave_balance_transactions ||--o| leave_adjustments : "backs"
+  leave_balance_transactions ||--o| leave_encashment_requests : "settles"
+
+  leave_applications ||--o{ leave_application_days : "breaks_down"
+  leave_applications ||--o{ leave_attachments : "attaches"
+  leave_applications ||--o{ leave_application_history : "audits_state"
+  leave_applications ||--o{ leave_application_comments : "discusses"
+  leave_applications ||--o{ leave_balance_transactions : "reserves_consumes"
+  leave_applications ||--o{ approval_assignments : "routed_to"
+  leave_applications ||--o{ approval_actions : "acted_upon"
+  leave_applications ||--o{ approval_escalations : "escalated"
+  leave_applications ||--o{ leave_cancellation_requests : "cancels_via"
+  leave_applications ||--o{ leave_modification_requests : "modifies_via"
+
+  approval_workflows ||--o{ approval_workflow_steps : "contains"
+  approval_assignments ||--o{ approval_actions : "records"
+  approval_assignments ||--o{ approval_escalations : "triggers"
+  users ||--o{ approval_delegations : "delegates_or_receives"
+
+  import_jobs ||--o{ import_errors : "logs"

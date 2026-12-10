@@ -1,0 +1,41 @@
+flowchart TB
+  Browser["Browser (React 19 + Vite + TanStack Query + Tailwind CSS)"]
+
+  subgraph API_Host["Backend API & In-Process / Dedicated Workers (Node.js 22 + Express 5 + TypeScript)"]
+    Middleware["Security & Auth Pipeline<br/>Helmet · CORS · Rate Limit · CSRF · JWT Auth · Tenant Resolve · RBAC Scope · Zod"]
+    Modules["Express Feature Modules (/api/v1/*)<br/>auth · organizations · roles · employees · leave-types · calendars<br/>policies · workflows · leaves · approvals · balances<br/>notifications · dashboard · imports · reports · audit · health"]
+    subgraph Engines["4 Independent Core Domain Engines"]
+      Calc["Leave Calculation Engine<br/>(Schedules, Holidays, Half/Hourly/DST, Sandwich, Proration)"]
+      Ledger["Balance Ledger Engine<br/>(Append-Only Ledger, FOR UPDATE Lock, Idempotency)"]
+      Workflow["Approval Workflow Engine<br/>(15-State Machine, Routing, Delegation, SLA Escalation)"]
+      Notif["Notification Engine<br/>(Templates, Preferences, In-App, BullMQ Dedupe)"]
+    end
+    StorageAdapter["Storage Adapter<br/>(local ./uploads or S3 Signed URLs)"]
+    ExportWorker["Report Export Worker<br/>(CSV / PDFKit)"]
+  end
+
+  subgraph Infra["Backing Infrastructure"]
+    Postgres[("PostgreSQL 16<br/>(56 Tables · Row Locks · Immutability Triggers)")]
+    Redis[("Redis 7<br/>(BullMQ Queues: notifications.email,<br/>elms-approval-sla, reports.export)")]
+    SMTP["SMTP Server<br/>(Dev: Mailpit :1025/:8025 · Prod: SES/SMTP)"]
+    ObjectStore["Object Storage<br/>(Dev: ./uploads or MinIO :9000/:9001 · Prod: S3)"]
+  end
+
+  Browser -->|"HTTPS / REST JSON (/api/v1/*)<br/>Bearer JWT + HttpOnly Refresh Cookie + X-CSRF-Token"| Middleware
+  Middleware --> Modules
+  Modules --> Calc
+  Modules --> Ledger
+  Modules --> Workflow
+  Modules -->|"Post-commit dispatch"| Notif
+  Modules --> StorageAdapter
+  Modules -->|"Prisma ORM"| Postgres
+  Ledger -->|"SELECT ... FOR UPDATE"| Postgres
+  Workflow -->|"State + Assignments"| Postgres
+  Notif -->|"In-App + EmailLog"| Postgres
+  Notif -->|"Enqueue email job"| Redis
+  Redis -->|"BullMQ Workers (server.ts / worker.ts)"| Notif
+  Redis -->|"Check overdue SLA (every 5m)"| Workflow
+  Redis -->|"Async CSV/PDF export"| ExportWorker
+  Notif -->|"Nodemailer SMTP"| SMTP
+  StorageAdapter --> ObjectStore
+  ExportWorker --> ObjectStore
