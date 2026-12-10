@@ -63,7 +63,7 @@ export function LoginPage() {
         setMfaToken(res.mfaToken);
         return;
       }
-      navigate('/');
+      navigate('/dashboard');
     } catch (err) {
       setErrorMsg(err instanceof ApiClientError ? err.message : 'Unable to sign in');
     }
@@ -74,7 +74,7 @@ export function LoginPage() {
     setErrorMsg(null);
     try {
       await verifyMfa(mfaToken, values.code);
-      navigate('/');
+      navigate('/dashboard');
     } catch (err) {
       setErrorMsg(err instanceof ApiClientError ? err.message : 'Invalid MFA code');
     }

@@ -5,7 +5,7 @@ async function signIn(page: import('@playwright/test').Page, identifier: string,
   await page.fill('#identifier', identifier);
   await page.fill('#password', password);
   await page.getByRole('button', { name: 'Sign In' }).click();
-  await expect(page).toHaveURL(/\/$/);
+  await expect(page).toHaveURL(/\/dashboard$/);
 }
 
 async function signOut(page: import('@playwright/test').Page) {
@@ -88,9 +88,9 @@ test.describe('ELMS End-to-End Production Readiness Flows', () => {
     // 1. Employee cannot access admin audit or roles screens
     await signIn(page, 'employee@acme.local', 'ElmsDev@2026!');
     await page.goto('/admin/roles');
-    await expect(page).toHaveURL(/\/$/);
+    await expect(page).toHaveURL(/\/dashboard$/);
     await page.goto('/admin/audit');
-    await expect(page).toHaveURL(/\/$/);
+    await expect(page).toHaveURL(/\/dashboard$/);
 
     // 2. Super Admin accesses Reports and Audit Logs cleanly
     await signOut(page);

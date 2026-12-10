@@ -41,7 +41,7 @@ interface NavItem {
 }
 
 const NAV_ITEMS: NavItem[] = [
-  { to: '/', label: 'Overview', icon: LayoutDashboard },
+  { to: '/dashboard', label: 'Overview', icon: LayoutDashboard },
   { to: '/leaves/apply', label: 'Apply Leave', icon: CalendarPlus, permission: PERMISSIONS.LEAVE_APPLY },
   { to: '/leaves', label: 'My Leave', icon: ClipboardList, permission: PERMISSIONS.LEAVE_READ },
   { to: '/my-calendar', label: 'My Calendar', icon: CalendarDays, permission: PERMISSIONS.LEAVE_READ },
@@ -75,7 +75,7 @@ export function AppShell() {
 
   const visibleItems = NAV_ITEMS.filter((item) => !item.permission || hasPermission(item.permission));
   const currentNav = visibleItems.find((item) =>
-    item.to === '/' ? location.pathname === '/' : location.pathname.startsWith(item.to),
+    item.to === '/dashboard' ? location.pathname === '/dashboard' : location.pathname.startsWith(item.to),
   );
 
   const renderLinks = (onSelect?: () => void) => (
@@ -86,7 +86,7 @@ export function AppShell() {
           <NavLink
             key={item.to}
             to={item.to}
-            end={item.to === '/'}
+            end={item.to === '/dashboard'}
             onClick={onSelect}
             className={({ isActive }) =>
               clsx(
@@ -116,7 +116,7 @@ export function AppShell() {
       >
         <div className="flex h-16 items-center justify-between border-b border-slate-200 px-4">
           {!collapsed && (
-            <Link to="/" className="flex items-center gap-2 font-bold text-slate-900">
+            <Link to="/dashboard" className="flex items-center gap-2 font-bold text-slate-900">
               <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-indigo-600 text-xs font-bold text-white">
                 EL
               </span>
